@@ -7,11 +7,11 @@
 @font-face{font-family:Figtree;src:url(/figtree.woff2) format("woff2");font-weight:300 900;font-display:swap}
 *{box-sizing:border-box}
 body{margin:0;background:#fff;color:#000;font:18px/1.5 Figtree,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-header{background:#000;color:#fff;padding:16px 20px}
+header{background:#000;color:#fff;padding:max(16px,env(safe-area-inset-top)) 20px 16px;position:sticky;top:0;z-index:5}
 header div,main{max-width:560px;margin:0 auto}
 header div{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:32px}
 header b{font-size:20px;font-weight:800}
-header button{background:none;border:0;color:#fff;font:inherit;font-size:16px;font-weight:600;padding:6px 0;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+header button{background:none;border:0;color:#fff;padding:8px;margin:-8px;width:44px;height:44px;cursor:pointer;border-radius:50%}header button svg{display:block}
 main{padding:28px 20px 64px}
 h1{font-size:33px;line-height:1.12;font-weight:800;margin:0 0 12px;text-wrap:balance}
 h2{font-size:20px;font-weight:700;margin:0 0 4px}
@@ -52,7 +52,7 @@ dialog form{padding:26px 22px 12px}dialog h2{font-size:25px;font-weight:800;line
 #banner{background:#f1f1f1;border-bottom:1px solid #000}#banner>div{max-width:560px;margin:0 auto;padding:16px 20px 8px}#banner:empty{display:none}
 #banner p{margin:0 0 12px}.note{border:2px solid #000;border-radius:10px;padding:14px 16px;margin:0 0 20px}.note p{margin:0 0 10px}
 </style></head><body>
-<header><div><b>DartCraft</b><button id="menu" hidden>Settings</button></div></header>
+<header><div><b>DartCraft</b><button id="menu" hidden></button></div></header>
 <div id="banner" role="status"></div><main id="app"><div class="spin"></div></main><div id="say" role="status"></div><dialog id="ask" aria-labelledby="askt"></dialog>
 <script>
 const app=document.getElementById('app'),menu=document.getElementById('menu'),sayBox=document.getElementById('say');
@@ -80,10 +80,12 @@ document.addEventListener('input',touch);document.addEventListener('click',touch
 const wait=(h,p='')=>`<h1>${h}</h1><div class="spin"></div>${p?`<p class="dim">${p}</p>`:''}`;
 const errBox=e=>e?`<p class="err" role="alert">${esc(e)}</p>`:'';
 
+const GEAR='<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M9.8 4.7L10.0 1.8L14.0 1.8L14.2 4.7L15.5 5.3L17.8 3.4L20.6 6.2L18.7 8.5L19.3 9.8L22.2 10.0L22.2 14.0L19.3 14.2L18.7 15.5L20.6 17.8L17.8 20.6L15.5 18.7L14.2 19.3L14.0 22.2L10.0 22.2L9.8 19.3L8.5 18.7L6.2 20.6L3.4 17.8L5.3 15.5L4.7 14.2L1.8 14.0L1.8 10.0L4.7 9.8L5.3 8.5L3.4 6.2L6.2 3.4L8.5 5.3Z"/><circle cx="12" cy="12" r="3.2"/></svg>',CROSS='<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg>';
+function setMenu(open){const l=open?'Close settings':'Settings';if(menu.getAttribute('aria-label')!==l){menu.setAttribute('aria-label',l);menu.title=l;menu.innerHTML=open?CROSS:GEAR}}
 function render(){
   if(!S)return;
   const hot=S.mode==='hotspot';
-  menu.hidden=hot||view==='next'||view==='bye';menu.textContent=view==='settings'?'Close':'Settings';
+  menu.hidden=hot||view==='next'||view==='bye';setMenu(view==='settings');
   const h=view==='next'?nextView():view==='bye'?`<h1>${note==='off'?'Turning off':'Restarting'}</h1><p>${note==='off'?'Wait 20 seconds, then you can unplug it.':note==='reset'?`Everything has been cleared. In about 2 minutes, join the Wi-Fi <b>${esc(S.hotspot)}</b> to set it up again.`:'This page comes back by itself in about a minute.'}</p>`:
     view==='join'?joinView():hot||view==='wifi'?wifiView(hot):view==='settings'?settingsView():homeView();
   if(h===last)return;
@@ -146,7 +148,7 @@ function homeView(){
   if(!c||c.count<3)return `${steps(2)}<h1>${c&&c.plugged?c.plugged>2?'Check your cameras':`Only ${c.plugged} camera${c.plugged>1?'s':''} found`:'No cameras found'}</h1><p>You should have 3, or 4 with an X range kit. Push each camera cable firmly into the board.</p>${S.note?`<p>${esc(S.note)}</p>`:''}<div class="spin"></div><p class="dim">This page moves on by itself when they\u2019re found.</p><button class="b alt" data-post="/api/cameras">Check again</button>`;
   if(S.note&&!d.calibrated)return `${steps(2)}<h1>Check your cameras</h1>${errBox(S.note)}<button class="b" data-post="/api/cameras">Check again</button><a class="b alt" target="_blank" href="http://${esc(location.hostname)}:3180/?page=cameras">See the camera pictures</a>`;
   if(!d.calibrated||view==='calibrate')return `${steps(3)}<h1>Line up the cameras</h1>${errBox(d.error)}<p>${c.count} cameras found.${c.count===3?' (X range kits have 4, so check the cables if that\u2019s yours.)':''} Before you start:</p><ol class="next"><li>Take every dart out of the board.</li><li>Turn the light ring on.</li><li>Stand clear.</li></ol><button class="b" data-cal>Calibrate</button>${view==='calibrate'?'<button class="b alt" data-go="home">Cancel</button>':''}`;
-  return `<h1>Ready to play</h1><p>${d.board_name?`<b>${esc(d.board_name)}</b> is connected to`:'Connected to'} <b>${esc(d.user)}</b>\u2019s account with ${c.count} cameras.</p>${errBox(c.gone?'A camera has come unplugged. Push its cable back in.':d.error)}
+  return `<h1>Ready to play</h1><p>${d.board_name?`<b>${esc(d.board_name)}</b> is connected to`:'Connected to'} <b>${esc(d.user)}</b>\u2019s account.</p>${errBox(c.gone?'A camera has come unplugged. Push its cable back in.':d.error)}
   ${S.facts?.power_low?'<p class="err">The power supply is too weak. Use the one that came with your kit.</p>':''}
   <a class="b" href="${esc(S.play)}" target="_blank" rel="noopener">Play</a><button class="b alt" data-go="calibrate">Calibrate again</button>
   <p class="dim small">Tip: play on your phone, tablet, laptop or a TV with a web browser. Sign in there with the same account. Bookmark this page to find it again.</p>`;
