@@ -161,7 +161,7 @@ function render(){
 }
 function byeView(){
   if(note==='off'){scene='lost';return '<h1>Turning off</h1><p class="dim">Wait 20 seconds, then you can unplug it.</p>'}
-  return note==='reset'?wait('Clearing everything',`In about 2 minutes, join the Wi-Fi <b>${esc(S.hotspot)}</b> to set it up again.`):wait('Restarting','This page comes back by itself in about a minute.');
+  return note==='reset'?wait('Resetting your board',`In about 2 minutes, join the Wi-Fi <b>${esc(S.hotspot)}</b> to set it up again.`):wait('Restarting','This page comes back by itself in about a minute.');
 }
 
 /* ---------- which kit. Boards that were calibrated before this question existed are never asked: their cameras tell */
@@ -301,7 +301,7 @@ function settingsView(){
   if(view==='set-more')return sub('More',`<div class="card"><h2>About this board</h2><dl class="about">${S.links.map(l=>`<dt>IP address${S.links.length>1?l.type==='wifi'?' (Wi-Fi)':' (cable)':''}</dt><dd>${esc(l.ip||'Not known yet')}</dd>`).join('')}<dt>Web address</dt><dd>${esc(S.host)}</dd><dt>Unit</dt><dd>${esc(S.id)}</dd><dt>Version</dt><dd>${vname(S.version)}</dd><dt>Hardware</dt><dd>${esc(f.model)}</dd><dt>Temperature</dt><dd>${f.temp}\u00b0C</dd><dt>Memory used</dt><dd>${f.mem}%</dd><dt>Free space</dt><dd>${f.disk_free} GB</dd><dt>Time zone</dt><dd>${esc(f.tz)}</dd></dl></div>
   <div class="card">${f.can_update?toggle('beta',f.beta,'Beta versions','Get new versions early, before they\u2019re finished. They can have problems.'):''}${toggle('ssh',f.ssh,'Remote login (SSH)','Only turn it on if we ask you to.')}</div>
   <div class="card"><h2>System update</h2><p class="dim">Security fixes for the board itself. It never touches the parts the board needs to start.</p>${status('System update')||`<div class="acts"><button class="b alt sm" data-do="system-update" ${j.running?'disabled':''}>Update system</button></div>`}</div>
-  <div class="card"><h2>Start over</h2><p class="dim">Clears the Wi-Fi, account and calibration. Use this if you sell the kit or give it away.</p><div class="acts"><button class="b red sm" data-do="reset">Clear everything</button></div></div>`);
+  <div class="card"><h2>Factory reset</h2><p class="dim">Clears the Wi-Fi, account and calibration. Use this if you sell the kit or give it away.</p><div class="acts"><button class="b red sm" data-do="reset">Factory reset</button></div></div>`);
   const state=!d.running?'Starting up':c?.gone?'A camera is unplugged':c&&c.count<3?'Cameras need checking':f.power_low?'Power supply is too weak':!d.calibrated?'Needs calibrating':'Working normally';
   const jobs=n=>j.name===n?j.running?'Updating':'Finished':'';
   return `<h1>Settings</h1><div class="card hero"><h2>${esc(d.board_name||'Your board')}</h2><p>${state}</p><img src="${src(`kit${kitN()}-on`)}" alt=""></div>
@@ -309,7 +309,7 @@ function settingsView(){
   ${menuCard(item('set-update','Board update',(u.installing?'Updating':u.available?'Update ready':u.error?'Couldn\u2019t check':u.age==null?'':'Up to date')),item('set-autodarts','Autodarts',jobs('Autodarts update')||(f.autodarts?'Version '+esc(f.autodarts):'')))}
   ${menuCard(item('set-power','Restart or turn off'),item('set-help','Help'),item('set-more','More',jobs('System update')))}`;
 }
-const DOING={'system-update':'Starting','autodarts-update':'Starting','autodarts-restart':'Restarting','job-clear':'OK',restart:'Restarting',off:'Turning off',reset:'Clearing'};
+const DOING={'system-update':'Starting','autodarts-update':'Starting','autodarts-restart':'Restarting','job-clear':'OK',restart:'Restarting',off:'Turning off',reset:'Resetting'};
 const ASK={
   restart:{t:'Restart the board?',p:'It takes about a minute. Finish your game first.',y:'Restart'},
   off:{t:'Turn off the board?',p:'To start it again, unplug it and plug it back in.',y:'Turn off'},
@@ -317,7 +317,7 @@ const ASK={
   'autodarts-update':{t:'Update Autodarts?',p:'Scoring stops for a minute or two if there\u2019s a new version. Finish your game first.',y:'Update now'},
   'autodarts-restart':{t:'Restart Autodarts?',p:'Scoring stops for about a minute. Finish your game first.',y:'Restart'},
   'system-update':{t:'Update the system?',p:'This can take up to 20 minutes. Please don\u2019t unplug the board until it\u2019s done.',y:'Start update'},
-  reset:{t:'Clear everything?',p:'This removes the Wi-Fi, Autodarts account and calibration from this board. You\u2019ll need to set it up again.',y:'Clear everything',red:true}};
+  reset:{t:'Factory reset this board?',p:'This removes the Wi-Fi, Autodarts account and calibration from this board. You\u2019ll need to set it up again.',y:'Factory reset',red:true}};
 
 /* ---------- home screen. Phones only offer a one-tap install to https websites, which a board at home can't be, so we show how instead */
 let addedNow=false;const added=()=>{if(addedNow)return true;try{return !!localStorage.getItem('dc-added')}catch{return true}};
