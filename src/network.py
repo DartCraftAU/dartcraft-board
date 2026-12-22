@@ -88,6 +88,7 @@ class Network:
         self.tick = time.monotonic()
         self.offline_since, self.was_online = time.monotonic(), False
         self.radio = threading.Lock()
+        self.scanned = 0.0
 
     # ---- saved networks
     def saved(self):
@@ -115,6 +116,7 @@ class Network:
                 break
             nap(3)
         if best:
+            self.scanned = time.monotonic()
             known = {self.field(s["uuid"], "802-11-wireless.ssid") for s in self.saved()}
             for n in best.values():
                 n["known"] = n["ssid"] in known
@@ -129,7 +131,8 @@ class Network:
             return False
         run("rfkill", "unblock", "wifi")
         nm("radio", "wifi", "on")
-        self.scan(dev)              # a single radio cannot search while it is a hotspot
+        if not self.networks or time.monotonic() - self.scanned > 45:
+            self.scan(dev)          # a single radio cannot search while it is a hotspot
         nm("connection", "delete", AP)
         rc, _, err = nm(*hotspot_args(dev))
         if rc == 0:
@@ -166,7 +169,7 @@ class Network:
         ssid, password = req["ssid"], req["password"]
         from_hotspot, forced = self.mode == "hotspot", self.forced
         self.mode, self.target, self.error = "connecting", ssid, None
-        nap(4)                      # the phone gets its "what happens next" page first
+        nap(2)                      # the phone gets its "what happens next" page first
         if from_hotspot:
             self.close_hotspot()
             self.mode = "connecting"

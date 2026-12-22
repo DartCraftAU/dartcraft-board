@@ -15,6 +15,8 @@ PORT = int(os.environ.get("DC_PORT", "80"))
 WWW = os.path.join(HERE, "www")
 VERSION = read(os.path.join(HERE, "VERSION")).strip()
 FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/instrument-sans.woff2": ("instrument-sans.woff2", "font/woff2"),
+         "/app.webmanifest": ("app.webmanifest", "application/manifest+json"),
+         **{f"/{n}.png": (n + ".png", "image/png") for n in ("icon-180", "icon-192", "icon-512")},
          **{f"/{n}.webp": (n + ".webp", "image/webp") for n in ("kit3-on", "kit3-off", "kit4-on", "kit4-off", "cable")}}
 KITFILE = os.path.join(STATE, "kit.json")       # which kit the customer said they have: 3 or 4 cameras
 
@@ -35,7 +37,8 @@ class Board:
         """Everything the page shows. Shared between phones, so small boards aren't kept busy."""
         self.last_view = time.monotonic()
         with self.lock:
-            if self.cache and time.monotonic() - self.cache_at < 2:
+            waiting = self.cache.get("darts", {}).get("running") and not self.cache["darts"].get("board")    # someone is signing in: answer quicker
+            if self.cache and time.monotonic() - self.cache_at < (0.8 if waiting else 2):
                 return self.cache
             n = self.net
             nets = [{"type": d["type"], "ip": network.ip_of(d["dev"]), "name": re.sub(r"^Wi-Fi ", "", d["con"])} for d in network.links()]
@@ -43,7 +46,9 @@ class Board:
                  "play": CFG["play_url"], "help": CFG["help_url"], "mode": n.mode, "links": nets, "networks": n.networks,
                  "error": n.error, "target": n.target, "internet": self.internet, "note": self.darts.cam_note,
                  "kit": read_json(KITFILE).get("cameras")}
-            if n.mode != "hotspot":
+            if n.mode == "hotspot":
+                s["hotspot_password"] = CFG["hotspot_password"]     # for "join it again": whoever sees this is already on it
+            else:
                 s["darts"] = self.darts.state()
                 c = self.darts.cameras() if s["darts"]["running"] else None
                 s["cams"] = c and {"count": len(c["ids"]), "plugged": len(c["real"]), "gone": c["gone"], "size": c["size"], "live": c["live"], "fps": c["fps"]}

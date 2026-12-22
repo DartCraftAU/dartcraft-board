@@ -2,7 +2,7 @@
 import json, os, threading, time
 import urllib.error, urllib.request
 
-from common import CFG, STATE, log, nap, read_json, write_json
+from common import CFG, SPEED, STATE, log, nap, read_json, write_json
 
 API = os.environ.get("DC_AUTODARTS", "http://127.0.0.1:3180")
 CAMFILE = os.path.join(STATE, "cameras.json")
@@ -38,6 +38,9 @@ class Darts:
         self.busy = ""                      # shown on the page while something runs
         self.error = ""
         self.boards, self.boards_at = None, 0.0
+        self.fetching = threading.Lock()
+        self.wake = threading.Event()       # set when someone has just signed in: no need to wait for the next round
+        self.was_signed_in = None
         self.cam_note = ""
         self.down_since = None
         self.restart = lambda: False        # set by board.py: restarts Autodarts
@@ -60,13 +63,30 @@ class Darts:
         if out["calibrated"] and self.failed_before_first:      # sorted out since, for example in the board manager
             self.error = out["error"] = ""
             self.failed_before_first = False
-        if out["signed_in"]:
-            b = self.list_boards()
+        if out["signed_in"] != self.was_signed_in:
+            if out["signed_in"] and self.was_signed_in is False:
+                self.wake.set()
+            self.was_signed_in = out["signed_in"]
+        if not out["signed_in"]:
+            self.boards = None              # the next person may use another account
+        else:
+            b = self.known_boards()
             if b is not None:
                 out["claimable"] = [{"id": x.get("id"), "name": x.get("name") or "Board"} for x in b.get("claimable") or []]
                 out["can_create"], out["hint"] = bool(b.get("canCreate", True)), b.get("createHint") or ""
                 out["board_name"] = next((x.get("name") for x in b.get("all") or [] if x.get("id") == board), "") or ""
         return out
+
+    def known_boards(self):
+        """The list we have. Refreshed on the side, so the page never waits for the internet."""
+        if (self.boards is None or time.monotonic() - self.boards_at > 20) and self.fetching.acquire(blocking=False):
+            def work():
+                try:
+                    self.list_boards(fresh=True)
+                finally:
+                    self.fetching.release()
+            threading.Thread(target=work, daemon=True).start()
+        return self.boards
 
     def list_boards(self, fresh=False):
         if fresh or self.boards is None or time.monotonic() - self.boards_at > 20:
@@ -262,7 +282,8 @@ class Darts:
     # ---- runs in the background so nothing depends on the phone staying on the page
     def loop(self):
         while True:
-            nap(6)
+            self.wake.wait(6 * SPEED)
+            self.wake.clear()
             try:
                 s = self.state()
                 if not s["running"]:
