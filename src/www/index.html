@@ -207,7 +207,7 @@ function nextView(){
   <ol class="list num"><li><div>Your phone is on <b>${w}</b><span>, not mobile data or another Wi-Fi</span></div></li><li><div>The board is plugged in <span>and close enough to your router</span></div></li></ol>
   <button class="b" data-seek>Check again</button><p class="dim small" style="margin:10px 0 0;text-align:center">You can also open <a href="http://${esc(S.host)}/">http://${esc(S.host)}</a>.</p>`:
   `<p class="dim">${joining.ok?'Opening the next step.':popup&&joining.hot?'This window may close by itself. If it does, wait 30 seconds, then scan code 2 on your card to carry on.':'This takes up to a minute. Keep this page open and it moves on by itself.'}</p>
-  <ul class="todo">${line('Wi-Fi details sent',sent||joining.ok?'ok':'on')}${line(joining.hot?`Board and phone joining ${w}`:`Board joining ${w}`,joining.ok?'ok':sent?'on':'')}${line('Next step',joining.ok?'on':'')}</ul>`}`;
+  <ul class="todo">${line('Setting up Wi-Fi',sent||joining.ok?'ok':'on')}${line(`Connecting to ${w}`,joining.ok?'ok':sent?'on':'')}${line('Next step',joining.ok?'on':'')}</ul>`}`;
 }
 async function seek(){          /* is the board on the home Wi-Fi yet? */
   const j=joining;if(!j||view!=='next'||!j.hot||j.busy||j.ok)return;j.busy=true;
@@ -290,8 +290,7 @@ function settingsView(){
   ${c?.count>2&&d.board?'<div class="card"><h2>Calibration</h2><p class="dim">Do this again if the scores are off, or if the board or a camera has moved.</p><div class="acts"><button class="b alt sm" data-go="calibrate">Calibrate again</button></div></div>':''}`);
   if(view==='set-update')return sub('Board update',`${f.can_update?`<div class="card"><h2>Version ${vname(S.version)}</h2>
   ${checking?'<p class="busy dim"><span class="spin"></span>Checking for updates</p>':`<p class="dim">${u.installing?'Updating now.':u.available?`Version ${vname(u.latest)} is ready. ${esc(u.notes)}`:u.error?'':u.age==null?'Not checked for updates yet.':`You\u2019re up to date. Checked ${ago(u.age)}.`} ${esc(u.message)}</p>${u.error&&!u.available?errBox('Couldn\u2019t check for updates. '+u.error):''}${u.installing?'':`<div class="acts">${u.available?'<button class="b sm" data-do="update-install">Update now</button>':'<button class="b alt sm" data-do="update-check">Check now</button>'}</div>`}`}
-  ${toggle('auto-board',f.auto_board,'Automatic updates','New versions install by themselves.')}</div>`:''}
-  <div class="card"><h2>System update</h2><p class="dim">Security fixes for the board itself.</p>${status('System update')||`<div class="acts"><button class="b alt sm" data-do="system-update" ${j.running?'disabled':''}>Update system</button></div>`}</div>`);
+  ${toggle('auto-board',f.auto_board,'Automatic updates','New versions install by themselves.')}</div>`:''}`);
   if(view==='set-autodarts')return sub('Autodarts',`<div class="card"><h2>Version ${esc(f.autodarts||'unknown')}</h2><p class="dim">The software that scores your darts.</p>${status('Autodarts update')||`<div class="acts"><button class="b alt sm" data-do="autodarts-update" ${j.running?'disabled':''}>Update now</button></div>`}
   ${toggle('auto',f.auto,'Automatic updates','New versions install by themselves.')}</div>
   <div class="card"><h2>Restart Autodarts</h2><p class="dim">Try this if scoring stops. It\u2019s quicker than restarting the whole board.</p><div class="acts"><button class="b alt sm" data-do="autodarts-restart">Restart Autodarts</button></div></div>`);
@@ -301,13 +300,14 @@ function settingsView(){
   <div class="card"><h2>Still stuck?</h2><p class="dim">Download the report and send it to us. It has no passwords in it.</p><div class="acts"><a class="b sm" target="_blank" rel="noopener" href="${esc(S.help)}">Get help</a><a class="b alt sm" href="/report">Download report</a></div></div>`);
   if(view==='set-more')return sub('More',`<div class="card"><h2>About this board</h2><dl class="about">${S.links.map(l=>`<dt>IP address${S.links.length>1?l.type==='wifi'?' (Wi-Fi)':' (cable)':''}</dt><dd>${esc(l.ip||'Not known yet')}</dd>`).join('')}<dt>Web address</dt><dd>${esc(S.host)}</dd><dt>Unit</dt><dd>${esc(S.id)}</dd><dt>Version</dt><dd>${vname(S.version)}</dd><dt>Hardware</dt><dd>${esc(f.model)}</dd><dt>Temperature</dt><dd>${f.temp}\u00b0C</dd><dt>Memory used</dt><dd>${f.mem}%</dd><dt>Free space</dt><dd>${f.disk_free} GB</dd><dt>Time zone</dt><dd>${esc(f.tz)}</dd></dl></div>
   <div class="card">${f.can_update?toggle('beta',f.beta,'Beta versions','Get new versions early, before they\u2019re finished. They can have problems.'):''}${toggle('ssh',f.ssh,'Remote login (SSH)','Only turn it on if we ask you to.')}</div>
+  <div class="card"><h2>System update</h2><p class="dim">Security fixes for the board itself. It never touches the parts the board needs to start.</p>${status('System update')||`<div class="acts"><button class="b alt sm" data-do="system-update" ${j.running?'disabled':''}>Update system</button></div>`}</div>
   <div class="card"><h2>Start over</h2><p class="dim">Clears the Wi-Fi, account and calibration. Use this if you sell the kit or give it away.</p><div class="acts"><button class="b red sm" data-do="reset">Clear everything</button></div></div>`);
   const state=!d.running?'Starting up':c?.gone?'A camera is unplugged':c&&c.count<3?'Cameras need checking':f.power_low?'Power supply is too weak':!d.calibrated?'Needs calibrating':'Working normally';
   const jobs=n=>j.name===n?j.running?'Updating':'Finished':'';
   return `<h1>Settings</h1><div class="card hero"><h2>${esc(d.board_name||'Your board')}</h2><p>${state}</p><img src="${src(`kit${kitN()}-on`)}" alt=""></div>
   ${menuCard(item('set-wifi','Wi-Fi',e?'Cable':w?esc(w.name):'Not connected'),item('set-cameras','Cameras',c?c.count+' connected':''))}
-  ${menuCard(item('set-update','Board update',jobs('System update')||(u.installing?'Updating':u.available?'Update ready':u.error?'Couldn\u2019t check':u.age==null?'':'Up to date')),item('set-autodarts','Autodarts',jobs('Autodarts update')||(f.autodarts?'Version '+esc(f.autodarts):'')))}
-  ${menuCard(item('set-power','Restart or turn off'),item('set-help','Help'),item('set-more','More'))}`;
+  ${menuCard(item('set-update','Board update',(u.installing?'Updating':u.available?'Update ready':u.error?'Couldn\u2019t check':u.age==null?'':'Up to date')),item('set-autodarts','Autodarts',jobs('Autodarts update')||(f.autodarts?'Version '+esc(f.autodarts):'')))}
+  ${menuCard(item('set-power','Restart or turn off'),item('set-help','Help'),item('set-more','More',jobs('System update')))}`;
 }
 const DOING={'system-update':'Starting','autodarts-update':'Starting','autodarts-restart':'Restarting','job-clear':'OK',restart:'Restarting',off:'Turning off',reset:'Clearing'};
 const ASK={

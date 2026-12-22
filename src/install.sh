@@ -2,7 +2,7 @@
 # Puts this version's system pieces in place. Run by setup.sh and by every update. Safe to repeat.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
-chmod 755 board.py install.sh system/three-times system/autodarts-update system/firstboot system/dartcraft-update system/dartcraft-image
+chmod 755 board.py install.sh system/three-times system/autodarts-update system/firstboot system/dartcraft-update system/dartcraft-image system/system-update
 for f in system/*.service system/*.timer; do
   install -m 644 "$f" "/etc/systemd/system/$(basename "$f")"
 done
@@ -17,6 +17,9 @@ install -d /etc/systemd/journald.conf.d /etc/systemd/system.conf.d
 printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=24M\n' >/etc/systemd/journald.conf.d/dartcraft.conf
 # If the whole board ever freezes, the chip restarts it
 printf '[Manager]\nRuntimeWatchdogSec=14\n' >/etc/systemd/system.conf.d/dartcraft.conf
+
+# The parts the board needs to start are never changed by a system update
+system/system-update hold || echo "could not lock the start-up files"
 
 python3 -m compileall -q . || true
 systemctl daemon-reload || true

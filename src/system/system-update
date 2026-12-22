@@ -1,0 +1,59 @@
+#!/bin/bash
+# Security fixes for the system under the DartCraft software, made as safe as we can for a board nobody has a screen on.
+#   hold       lock everything the board needs to start and to reach Wi-Fi. Run by install.sh, so by every board update
+#   check, look, download, install, verify     the steps behind the button in Settings
+#   repair     finish an update that was cut short, for example by a power cut. Run at the next start
+# The kernel, boot loader and firmware are the parts that can leave a board dead. They only change with a new card image.
+export LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
+STATE="${DC_STATE:-/var/lib/dartcraft}"; FLAG="$STATE/system-updating"; COUNT="$STATE/system-update-count"
+APT=(apt-get -y -q -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+stop() { echo "$1"; exit 1; }
+
+hold() {
+  local list
+  list=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'linux-image*' 'linux-dtb*' 'linux-u-boot*' 'linux-headers*' 'u-boot*' \
+    'raspi-firmware*' 'raspberrypi-bootloader*' 'raspberrypi-kernel*' 'rpi-eeprom*' 'raspberrypi-sys-mods' 'armbian-bsp*' 'armbian-firmware*' \
+    'firmware-brcm80211' 'firmware-realtek' 'bluez-firmware' 'initramfs-tools*' 2>/dev/null | awk '/^(ii|hi) /{print $2}')
+  [ -z "$list" ] || apt-mark hold $list >/dev/null || return 1
+}
+
+broken() { [ -n "$(dpkg --audit 2>/dev/null)" ]; }
+mend() {     # an update that stopped anywhere: finish what can be finished, install again what was cut off while copying
+  local half
+  for _ in 1 2 3; do
+    dpkg --configure -a
+    half=$(dpkg-query -W -f='${db:Status-Eflag} ${db:Status-Status} ${binary:Package}\n' 2>/dev/null | awk '$1=="reinstreq" || $2=="half-installed" {print $3}')
+    [ -z "$half" ] || "${APT[@]}" --allow-downgrades --reinstall install $half || dpkg --force-remove-reinstreq --force-depends --configure $half
+    "${APT[@]}" -f install
+    broken || return 0
+  done
+  return 1
+}
+
+case "${1:-}" in
+  hold) hold ;;
+  check)
+    [ "$(df -Pm / | awk 'NR==2{print $4}')" -ge 800 ] || stop "There isn't enough free space on the card. Nothing was changed."
+    ! broken || mend || stop "An earlier update could not be finished. Please download the report and send it to us."
+    hold || stop "The start-up files could not be locked, so nothing was changed." ;;
+  look) "${APT[@]}" update || stop "The updates could not be reached. Nothing was changed." ;;
+  download)   # everything first, so losing the internet halfway through can't matter
+    out=$("${APT[@]}" --download-only upgrade 2>&1) || { echo "$out" | tail -5; stop "The download did not finish. Nothing was changed."; }
+    echo "$out" | tail -40
+    n=$(echo "$out" | sed -nE 's/^([0-9]+) upgraded.*/\1/p; s/.*Upgrading: ([0-9]+).*/\1/p' | sort -n | tail -1); echo "${n:-0}" >"$COUNT" ;;
+  install)
+    [ "$(cat "$COUNT" 2>/dev/null)" != 0 ] || exit 0
+    touch "$FLAG"; sync
+    "${APT[@]}" --no-download upgrade || mend || stop "Not every update went in. Please download the report and send it to us."
+    sync ;;
+  verify)
+    ! broken || mend || stop "Not every update went in. Please download the report and send it to us."
+    systemctl is-active -q NetworkManager || systemctl restart NetworkManager
+    rm -f "$FLAG"; apt-get clean; sync
+    echo "$(cat "$COUNT" 2>/dev/null || echo 0) upgraded" ;;
+  repair)
+    [ -e "$FLAG" ] || exit 0
+    echo "An update was cut short, finishing it"
+    mend && rm -f "$FLAG" && sync ;;
+  *) sed -n 2,6p "$0"; exit 1 ;;
+esac

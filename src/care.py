@@ -7,6 +7,7 @@ INSTALLER = "https://autodarts.sh"
 UPDATER = os.path.join(HERE, "system", "dartcraft-update")
 BETA = os.path.join(STATE, "beta")                  # there when beta versions are switched on
 NO_AUTO = os.path.join(STATE, "no-auto-update")     # there when the owner switched automatic board updates off
+SYSTEM_UPDATE = os.path.join(HERE, "system", "system-update")
 
 
 def account():
@@ -224,10 +225,11 @@ class Care:
         if what == "update-install":        # runs outside this service, which gets restarted by it
             return run("systemctl", "start", "--no-block", "dartcraft-update.service")[0] == 0, "Updating. This page comes back in about a minute."
         if what == "system-update":
-            apt = ["apt-get", "-y", "-q", "-o", "DPkg::Lock::Timeout=300", "-o", "Dpkg::Options::=--force-confdef",
-                   "-o", "Dpkg::Options::=--force-confold"]
-            return self.job.start("System update", [("Looking for updates", apt + ["update"]), ("Installing updates. Leave the power on", apt + ["upgrade"]),
-                                                    ("Tidying up", ["apt-get", "clean"])], system_summary), ""
+            if self.power_low():
+                return False, "The power supply is too weak for this. Use the one that came with your kit."
+            return self.job.start("System update", [(label, [SYSTEM_UPDATE, step]) for label, step in (
+                ("Checking the board", "check"), ("Looking for updates", "look"), ("Downloading", "download"),
+                ("Installing updates. Leave the power on", "install"), ("Checking it all still works", "verify"))], system_summary), ""
         if what == "forget":
             ok = self.net.forget(str(body.get("uuid") or ""))
             self._slow["saved"] = self.net.saved()
@@ -290,6 +292,13 @@ def light(network):
 
 
 # ---- SD card: empty the file system's safety log regularly, so a pulled plug costs nothing at next start
+def finish_update():
+    """A power cut during a system update can leave it half done. Finish it quietly at the next start."""
+    if os.path.exists(os.path.join(STATE, "system-updating")):
+        nap(45)
+        log("system update repaired" if run(SYSTEM_UPDATE, "repair", timeout=1800)[0] == 0 else "system update still not finished")
+
+
 def tidy_card():
     CHECKPOINT = 0x4004662B     # EXT4_IOC_CHECKPOINT
     dev = os.stat("/").st_dev

@@ -224,7 +224,7 @@ def main():
     os.makedirs(STATE, exist_ok=True)
     server = Server(("0.0.0.0", PORT), Handler)
     for work in (b.net.loop, b.watch_internet, b.darts.loop,
-                 lambda: care.light(b.net), care.tidy_card, lambda: tell_systemd(b.net)):
+                 lambda: care.light(b.net), care.tidy_card, care.finish_update, lambda: tell_systemd(b.net)):
         threading.Thread(target=work, daemon=True).start()
     log("DartCraft board", b.id, "software", VERSION)
     server.serve_forever()
