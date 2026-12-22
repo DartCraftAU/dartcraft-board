@@ -263,7 +263,7 @@ class Care:
             shutil.rmtree(d, ignore_errors=True)
         for s in self.net.saved():
             run("nmcli", "connection", "delete", s["uuid"])
-        for f in ("cameras.json", "no-auto-update", "beta"):
+        for f in ("cameras.json", "kit.json", "no-auto-update", "beta"):
             if os.path.exists(os.path.join(STATE, f)):
                 os.remove(os.path.join(STATE, f))
         run("systemctl", "disable", "ssh.service", "ssh.socket")
