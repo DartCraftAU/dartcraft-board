@@ -13,7 +13,7 @@ set -uo pipefail
 
 # ---- things you may want to change -----------------------------------------------------------
 SERVER="${DC_SERVER:-http://10.0.5.192/autodarts/board}"   # where this folder is
-CUSTOMER_UPDATE_URL=""            # https://github.com/YOURNAME/dartcraft-board/releases/latest/download  Empty: no updates for customers
+CUSTOMER_UPDATE_URL="https://updates.dartcraft.com.au"   # forwards to GitHub, see the DartCraft hosting
 HOTSPOT="DartCraft-Setup"         # the same on every board, so one printed card fits all
 HOTSPOT_PASSWORD="darts1234"
 HOSTNAME_="dartcraft"             # http://dartcraft.local
