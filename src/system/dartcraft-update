@@ -70,7 +70,7 @@ def look():
     if not (NUMBER.fullmatch(info["version"]) and re.fullmatch(r"[\w.\-]+\.tar\.gz", info["file"])
             and re.fullmatch(r"[0-9a-f]{64}", info["sha256"])):
         raise RuntimeError("The update information is not complete.")
-    save(latest=info["version"], notes=str(info.get("notes", ""))[:300], checked=time.time(), message="",
+    save(latest=info["version"], notes=str(info.get("notes", ""))[:300], checked=time.time(), message="", error="",
          available=order(info["version"]) > order(version_in(CURRENT)))
     return info
 
@@ -158,7 +158,10 @@ def main():
         except (OSError, ValueError, KeyError, RuntimeError, tarfile.TarError, subprocess.SubprocessError) as e:
             text = str(e) if isinstance(e, RuntimeError) else "The update server could not be reached."
             print(repr(e))
-            save(phase="failed" if sys.argv[1:2] == ["install"] else "", message=text)
+            if sys.argv[1:2] == ["install"]:
+                save(phase="failed", message=text)
+            else:
+                save(error=text)
             return 1
 
 

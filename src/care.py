@@ -129,6 +129,7 @@ class Care:
         installing = up.get("phase") == "installing" and \
             run("systemctl", "show", "dartcraft-update.service", "-p", "ActiveState", "--value")[1].strip() == "activating"
         return {"latest": up.get("latest"), "notes": up.get("notes") or "", "message": up.get("message") or "", "phase": up.get("phase"),
+                "error": up.get("error") or "", "age": max(0, round(now - up["checked"])) if up.get("checked") else None,
                 "installing": installing, "available": bool(CFG["update_url"]) and newer(up.get("latest"), read(HERE + "/VERSION").strip())}
 
     @staticmethod
@@ -191,7 +192,7 @@ class Care:
             ok = run("systemctl", "enable" if on else "disable", "--now", "dartcraft-autodarts-update.timer")[0] == 0
             return ok, "Automatic updates are " + ("on." if on else "off.")
         if what == "update-check":
-            run(UPDATER, "check", timeout=60)
+            run(UPDATER, "check", timeout=90)       # the page shows what it found, or why it couldn't
             return True, ""
         if what == "update-install":        # runs outside this service, which gets restarted by it
             return run("systemctl", "start", "--no-block", "dartcraft-update.service")[0] == 0, "Updating. This page comes back in about a minute."

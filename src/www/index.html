@@ -39,6 +39,7 @@ ol.next{padding-left:24px;margin:0 0 20px}ol.next li{margin-bottom:12px}
 .set{list-style:none;margin:0;padding:0}.set>li{border-top:1px solid #ddd;padding:20px 0}.set p{margin-bottom:12px}
 summary{font-weight:700;font-size:20px;cursor:pointer;padding:18px 0;border-top:1px solid #ddd}
 .spin{width:44px;height:44px;border:5px solid #ddd;border-top-color:#000;border-radius:50%;margin:8px 0 24px;animation:s 1s linear infinite}
+.busy{display:flex;align-items:center;gap:12px;font-weight:600}.spin.mini{width:24px;height:24px;border-width:4px;margin:0;flex:none}
 @keyframes s{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.spin{animation-duration:4s}}
 #say{position:fixed;left:20px;right:20px;bottom:20px;max-width:520px;margin:0 auto;background:#000;color:#fff;border-radius:12px;padding:14px 18px;font-weight:600}
 #say:empty{display:none}
@@ -68,7 +69,7 @@ function render(){
     view==='join'?joinView():hot||view==='wifi'?wifiView(hot):view==='settings'?settingsView():homeView();
   if(h===last)return;
   const a=document.activeElement;if(last&&a&&a.tagName==='INPUT'&&a.type!=='checkbox'&&app.contains(a)&&view!=='join')return; /* never wipe what someone is typing */
-  const openDetails=!!app.querySelector('details[open]');
+  const openDetails=!!app.querySelector('details[open]')||!last&&S.facts?.job?.name==='System update';   /* coming back to a result: don't hide it */
   last=h;app.innerHTML=h;
   if(openDetails){const d=app.querySelector('details');if(d)d.open=true}
   app.querySelector('[data-focus]')?.focus();
@@ -132,19 +133,23 @@ function homeView(){
 }
 
 /* ---------- settings */
+let checking=false;
+const ago=t=>t<90?'just now':t<5400?`${Math.round(t/60)} minutes ago`:t<129600?`${Math.round(t/3600)} hour${Math.round(t/3600)===1?'':'s'} ago`:`${Math.round(t/86400)} days ago`;
+/* progress and result of a long task, shown in place of the button that started it */
+const jobNote=j=>`<div class="note">${j.running?`<p>${esc(j.step)}</p><p class="dim small">${esc(j.last)}</p><div class="spin" style="margin:0"></div>`:`<p>${esc(j.result)}</p>${j.restart?'<button class="b sm" data-do="restart">Restart now</button>':''}<button class="b alt sm" data-do="job-clear">OK</button>`}</div>`;
 function settingsView(){
-  const f=S.facts||{},c=S.cams,u=f.update||{},j=f.job||{},w=S.links.find(x=>x.type==='wifi'),e=S.links.find(x=>x.type==='ethernet');
-  return `<h1>Settings</h1>${j.name?`<div class="note"><p><b>${esc(j.name)}</b></p>${j.running?`<p>${esc(j.step)}</p><p class="dim small">${esc(j.last)}</p><div class="spin" style="margin:0"></div>`:`<p>${esc(j.result)}</p>${j.restart?'<button class="b sm" data-do="restart">Restart now</button>':''}<button class="b alt sm" data-do="job-clear">OK</button>`}</div>`:''}
+  const f=S.facts||{},c=S.cams,u=f.update||{},j=f.job||{},status=n=>j.name===n?jobNote(j):'',w=S.links.find(x=>x.type==='wifi'),e=S.links.find(x=>x.type==='ethernet');
+  return `<h1>Settings</h1>
   <ul class="set"><li><h2>Wi-Fi</h2><p>${e?'Connected with a network cable.':w?`Connected to <b>${esc(w.name)}</b>.`:'Not connected.'}</p><button class="b alt sm" data-wifi>Change Wi-Fi</button></li>
   <li><h2>Cameras</h2><p>${c?`${c.count} found${c.size?.[0]?`, ${c.size[0]} \u00d7 ${c.size[1]}`:''}.`:'Autodarts is starting.'} ${esc(S.note)}</p><button class="b alt sm" data-post="/api/cameras">Check cameras</button><a class="b alt sm" target="_blank" href="http://${esc(location.hostname)}:3180/?page=cameras">Camera pictures</a></li>
-  ${f.can_update?`<li><h2>Board update</h2><p>Version ${esc(S.version)}. ${u.installing?'Updating now.':u.available?`Version ${esc(u.latest)} is ready. ${esc(u.notes)}`:'You\u2019re up to date.'} ${esc(u.message)}</p>${u.available&&!u.installing?'<button class="b sm" data-do="update-install">Update</button>':'<button class="b alt sm" data-do="update-check">Check now</button>'}</li>`:''}
-  <li><h2>Autodarts</h2><p>Version ${esc(f.autodarts||'unknown')}. Automatic updates are ${f.auto?'on':'off'}.</p><button class="b alt sm" data-do="autodarts-update" ${j.running?'disabled':''}>Update now</button><button class="b alt sm" data-do="auto" data-on="${f.auto?'':'1'}">Turn ${f.auto?'off':'on'} automatic updates</button></li>
+  ${f.can_update?`<li><h2>Board update</h2><p>Version ${esc(S.version)}. ${u.installing?'Updating now.':checking?'':u.available?`Version ${esc(u.latest)} is ready. ${esc(u.notes)}`:u.error?'':u.age==null?'Not checked for updates yet.':`You\u2019re up to date. Checked ${ago(u.age)}.`} ${checking?'':esc(u.message)}</p>${checking?'<p class="busy"><span class="spin mini"></span>Checking for updates</p>':`${u.error&&!u.available?errBox('Couldn\u2019t check for updates. '+u.error):''}${u.available&&!u.installing?'<button class="b sm" data-do="update-install">Update</button>':u.installing?'':'<button class="b alt sm" data-do="update-check">Check now</button>'}`}</li>`:''}
+  <li><h2>Autodarts</h2><p>Version ${esc(f.autodarts||'unknown')}. Automatic updates are ${f.auto?'on':'off'}.</p>${status('Autodarts update')||`<button class="b alt sm" data-do="autodarts-update" ${j.running?'disabled':''}>Update now</button>`}<button class="b alt sm" data-do="auto" data-on="${f.auto?'':'1'}">Turn ${f.auto?'off':'on'} automatic updates</button></li>
   <li><h2>Something not working?</h2><p>Try a restart first. If that doesn\u2019t help, download the report and send it to us. It has no passwords in it.</p><button class="b alt sm" data-do="restart">Restart</button><a class="b alt sm" href="/report">Download report</a><a class="b alt sm" target="_blank" rel="noopener" href="${esc(S.help)}">Get help</a></li>
   <li><h2>Turn off</h2><p>Before you unplug it for a while.</p><button class="b alt sm" data-do="off">Turn off</button></li></ul>
   <details><summary>More</summary>
   <h2>About this board</h2><dl class="about">${S.links.map(l=>`<dt>IP address${S.links.length>1?l.type==='wifi'?' (Wi-Fi)':' (cable)':''}</dt><dd>${esc(l.ip||'Not known yet')}</dd>`).join('')}<dt>Web address</dt><dd>${esc(S.host)}</dd><dt>Unit</dt><dd>${esc(S.id)}</dd><dt>Version</dt><dd>${esc(S.version)}</dd><dt>Hardware</dt><dd>${esc(f.model)}</dd><dt>Temperature</dt><dd>${f.temp}\u00b0C</dd><dt>Memory used</dt><dd>${f.mem}%</dd><dt>Free space</dt><dd>${f.disk_free} GB</dd><dt>Time zone</dt><dd>${esc(f.tz)}</dd></dl>
   ${(f.saved||[]).length?`<h2>Saved Wi-Fi</h2>${f.saved.map(s=>`<p>${esc(s.name.replace(/^Wi-Fi /,''))} ${s.active?'(in use)':`<button class="b alt sm" data-forget="${esc(s.uuid)}">Forget</button>`}</p>`).join('')}`:''}
-  <h2>System update</h2><p>Security fixes for the board itself.</p><button class="b alt sm" data-do="system-update" ${j.running?'disabled':''}>Update system</button><button class="b alt sm" data-do="autodarts-restart">Restart Autodarts</button>
+  <h2>System update</h2><p>Security fixes for the board itself.</p>${status('System update')||`<button class="b alt sm" data-do="system-update" ${j.running?'disabled':''}>Update system</button>`}<button class="b alt sm" data-do="autodarts-restart">Restart Autodarts</button>
   <h2>Remote login (SSH)</h2>${f.ssh?'<p>On.</p><button class="b alt sm" data-do="ssh">Turn off</button>':'<p>Off. Only turn it on if we ask you to.</p><button class="b alt sm" data-do="ssh" data-on="1">Turn on</button>'}
   <h2>Start over</h2><p>Clears the Wi-Fi, account and calibration. Use this if you sell the kit or give it away.</p><button class="b red sm" data-do="reset">Clear everything</button></details>`;
 }
@@ -165,6 +170,12 @@ banner.onclick=async e=>{
   if(e.target.id==='uplater'){later.set(S.facts.update.latest);drawBanner()}
   if(e.target.id==='upgo'){e.target.disabled=true;startUpdate()}
 };
+async function checkUpdate(){
+  checking=true;later.set(null);render();                        /* asking again also brings back a banner put off with Later */
+  const t=Date.now();await send('/api/do',{what:'update-check'});
+  try{S=Object.assign(await get('/api/state',9000),{clock:1})}catch{}
+  setTimeout(()=>{checking=false;render();drawBanner()},Math.max(0,900-(Date.now()-t)));
+}
 async function startUpdate(){updating=Date.now();drawBanner();if(!await send('/api/do',{what:'update-install'}))updating=0;drawBanner()}
 
 menu.onclick=()=>go(view==='settings'?'home':'settings');
@@ -181,7 +192,9 @@ app.addEventListener('click',async e=>{
   if(d.forget){if(confirm('Forget this Wi-Fi?'))send('/api/do',{what:'forget',uuid:d.forget});return}
   if(d.do){if(ASK[d.do]&&!confirm(ASK[d.do]))return;
     if(d.do==='update-install')return startUpdate();
-    const ok=await send('/api/do',{what:d.do,on:!!d.on});
+    if(d.do==='update-check')return checkUpdate();
+    if(d.do==='system-update'||d.do==='autodarts-update'){b.disabled=true;b.textContent='Starting\u2026'}
+    const ok=await send('/api/do',{what:d.do,on:!!d.on});if(!ok){last='';render()}
     if(ok&&['restart','off','reset'].includes(d.do)){view='bye';note=d.do;last='';render()}}
 });
 app.addEventListener('change',e=>{if(e.target.id==='show')document.getElementById('p').type=e.target.checked?'text':'password'});
