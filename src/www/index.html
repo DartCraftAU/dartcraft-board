@@ -31,6 +31,7 @@ label{display:block;font-weight:700;margin:0 0 6px}
 input[type=text],input[type=password]{font:inherit;width:100%;padding:14px;border:2px solid #000;border-radius:10px;margin:0 0 14px;background:#fff;color:#000}
 .check{display:flex;gap:10px;align-items:center;font-weight:400;margin-bottom:20px}.check input{width:22px;height:22px;accent-color:#000}
 details h2{margin-top:24px}
+.about{display:grid;grid-template-columns:auto 1fr;gap:6px 18px;margin:8px 0 18px;font-size:16px}.about dt{color:#555}.about dd{margin:0;font-weight:600;overflow-wrap:anywhere;user-select:all}
 .err{border:2px solid #b00020;color:#b00020;border-radius:10px;padding:12px 14px;font-weight:600}
 .code{font-size:30px;font-weight:800;letter-spacing:.08em}
 .addr{font-weight:800;overflow-wrap:anywhere}
@@ -141,7 +142,7 @@ function settingsView(){
   <li><h2>Something not working?</h2><p>Try a restart first. If that doesn\u2019t help, download the report and send it to us. It has no passwords in it.</p><button class="b alt sm" data-do="restart">Restart</button><a class="b alt sm" href="/report">Download report</a><a class="b alt sm" target="_blank" rel="noopener" href="${esc(S.help)}">Get help</a></li>
   <li><h2>Turn off</h2><p>Before you unplug it for a while.</p><button class="b alt sm" data-do="off">Turn off</button></li></ul>
   <details><summary>More</summary>
-  <p class="small">Unit ${esc(S.id)} \u00b7 ${esc(S.links[0]?.ip||'')} \u00b7 ${esc(f.model)}<br>${f.temp}\u00b0C \u00b7 memory ${f.mem}% used \u00b7 ${f.disk_free} GB free \u00b7 ${esc(f.tz)}</p>
+  <h2>About this board</h2><dl class="about">${S.links.map(l=>`<dt>IP address${S.links.length>1?l.type==='wifi'?' (Wi-Fi)':' (cable)':''}</dt><dd>${esc(l.ip||'Not known yet')}</dd>`).join('')}<dt>Web address</dt><dd>${esc(S.host)}</dd><dt>Unit</dt><dd>${esc(S.id)}</dd><dt>Version</dt><dd>${esc(S.version)}</dd><dt>Hardware</dt><dd>${esc(f.model)}</dd><dt>Temperature</dt><dd>${f.temp}\u00b0C</dd><dt>Memory used</dt><dd>${f.mem}%</dd><dt>Free space</dt><dd>${f.disk_free} GB</dd><dt>Time zone</dt><dd>${esc(f.tz)}</dd></dl>
   ${(f.saved||[]).length?`<h2>Saved Wi-Fi</h2>${f.saved.map(s=>`<p>${esc(s.name.replace(/^Wi-Fi /,''))} ${s.active?'(in use)':`<button class="b alt sm" data-forget="${esc(s.uuid)}">Forget</button>`}</p>`).join('')}`:''}
   <h2>System update</h2><p>Security fixes for the board itself.</p><button class="b alt sm" data-do="system-update" ${j.running?'disabled':''}>Update system</button><button class="b alt sm" data-do="autodarts-restart">Restart Autodarts</button>
   <h2>Remote login (SSH)</h2>${f.ssh?'<p>On.</p><button class="b alt sm" data-do="ssh">Turn off</button>':'<p>Off. Only turn it on if we ask you to.</p><button class="b alt sm" data-do="ssh" data-on="1">Turn on</button>'}
