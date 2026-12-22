@@ -90,9 +90,11 @@ dialog::backdrop{background:rgba(17,20,23,.5)}dialog form{padding:26px 22px 14px
   body:not(.plain) header div{padding:8px 32px 0;max-width:1160px;margin:0 auto}dialog{margin:auto}}
 @media(prefers-reduced-motion:no-preference){dialog[open]{animation:pop .2s ease-out}#art>div{animation:in .35s ease-out}}@keyframes pop{from{transform:translateY(20px);opacity:0}}@keyframes in{from{opacity:0}}
 @media(prefers-reduced-motion:reduce){.turn{animation:none}.spin,.switch.wait i:after{animation-duration:4s}.switch i,.switch i:after{transition:none}}
+.todo{list-style:none;margin:0 0 4px;padding:0}.todo li{display:flex;align-items:center;gap:12px;min-height:44px;color:#6a727a;font-weight:500}.todo li.ok,.todo li.on{color:var(--ink)}.todo i{width:22px;height:22px;display:flex;align-items:center;justify-content:center;flex:none;color:var(--green)}.todo li:not(.ok):not(.on) i:after{content:"";width:8px;height:8px;border-radius:50%;background:#c3c8cd}
+main a:not(.b):not(.row){color:inherit}#first{animation:in .3s 1.5s both}
 </style></head><body>
 <header><div><b>DartCraft</b><button id="menu" hidden></button></div></header>
-<div id="banner" role="status"></div><div id="wrap"><div id="art" aria-hidden="true"></div><main id="app"><h1>Looking for your board</h1></main></div><div id="say" role="status"></div><dialog id="ask" aria-labelledby="askt"></dialog>
+<div id="banner" role="status"></div><div id="wrap"><div id="art" aria-hidden="true"></div><main id="app"><h1 id="first">Looking for your board</h1></main></div><div id="say" role="status"></div><dialog id="ask" aria-labelledby="askt"></dialog>
 <script>
 const app=document.getElementById('app'),menu=document.getElementById('menu'),sayBox=document.getElementById('say'),art=document.getElementById('art');
 let S=null,view='home',pick=null,note='',last='',fails=0,touched=0,joining=null,signAsked=0,sayT=0,scene='wait',drawn='';
@@ -179,21 +181,34 @@ function wifiView(hot){
 function joinView(){
   scene='wifi';
   const open=pick&&(pick.security==='open'||pick.security==='owe'),known=pick?.known;
-  return `<h1>${pick?esc(pick.ssid):'Type your Wi-Fi details'}</h1><div id="fe"></div>
+  return `<h1>${pick?esc(pick.ssid):'Type your Wi-Fi details'}</h1><div id="fe">${joining&&joining.ssid===(pick?.ssid??joining.ssid)?errBox(S.error):''}</div>
   <form id="wf">${pick?'':'<label for="s">Wi-Fi name</label><input id="s" type="text" maxlength="32" autocapitalize="none" autocorrect="off" spellcheck="false" required data-focus>'}
   ${open?'<p class="dim">This Wi-Fi has no password.</p>':`${known?'<p class="dim">The board remembers this one. Leave it empty to use the saved password.</p>':'<p class="dim">The password is often printed on the back of your router.</p>'}<label for="p">Wi-Fi password</label>
   <input id="p" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" ${pick&&!known?'required':''} ${pick?'data-focus':''}>
   <label class="check"><input id="show" type="checkbox">Show password</label>`}
-  <button class="b">Connect</button></form><button class="b alt" data-go="wifi">Back</button>`;
+  ${popup&&S.mode==='hotspot'?'<p class="dim small">This window may close after you connect. If it does, wait 30 seconds, then scan code 2 on your card to carry on.</p>':''}<button class="b">Connect</button></form><button class="b alt" data-go="wifi">Back</button>`;
 }
+/* The board leaves its hotspot to join the home Wi-Fi, and the phone goes back to it by itself. This page stays put, looks for the
+   board on the home Wi-Fi and moves on when it answers. The small window phones open for a hotspot closes with it, so there we say what to do. */
+const LATE=60000,popup=/; wv\)/.test(navigator.userAgent)||/AppleWebKit/.test(navigator.userAgent)&&!/Safari\//.test(navigator.userAgent);
+const line=(t,state)=>`<li class="${state}"><i>${state==='ok'?ico('<path d="M5 12.5l4.5 4.5L19 7.5"/>',20,2.4):state==='on'?'<span class="spin"></span>':''}</i>${t}</li>`;
 function nextView(){
-  scene='wait';
-  return `<h1>Connecting to ${esc(joining.ssid)}</h1>
-  ${joining.hot?`<p class="dim">Your phone will now leave <b>${esc(S.hotspot)}</b>. That\u2019s normal.</p>
-  <ol class="list num next"><li><div>Check your phone is back on ${esc(joining.ssid)}</div></li><li><div>Open your web browser and go to <span class="addr">http://${esc(S.host)}</span> <span>or scan code 2 on your card</span></div></li></ol>
-  <p class="dim small" style="margin-top:14px">If <b>${esc(S.hotspot)}</b> shows up in your Wi-Fi list again, the password was probably wrong. Join it and have another go.</p>
-  <a class="b" href="http://${esc(S.host)}/">Continue</a>`:'<p class="dim">This takes up to a minute.</p>'}`;
+  scene=joining.ok?'ready':'wait';
+  const w=esc(joining.ssid),sent=joining.seen||joining.gone,late=!joining.ok&&Date.now()-joining.at>LATE;
+  return `${joining.hot?steps(1):''}<h1>${joining.ok?`Connected to ${w}`:late?'Taking longer than usual':`Connecting to ${w}`}</h1>
+  ${late?`<p class="dim">Still looking for your board. A few things to check:</p>
+  <ol class="list num"><li><div>Your phone is on <b>${w}</b><span>, not mobile data or another Wi-Fi</span></div></li>${joining.hot?`<li><div><b>${esc(S.hotspot)}</b> isn\u2019t in your Wi-Fi list<span>. If it is, the password was probably wrong. Join it to try again</span></div></li>`:''}<li><div>The board is plugged in <span>and close enough to your router</span></div></li></ol>
+  <button class="b" data-seek>Check again</button><p class="dim small" style="margin:10px 0 0;text-align:center">You can also open <a href="http://${esc(S.host)}/">http://${esc(S.host)}</a>${joining.hot?' or scan code 2 on your card':''}.</p>`:
+  `<p class="dim">${joining.ok?'Opening the next step.':popup&&joining.hot?'This window may close by itself. If it does, wait 30 seconds, then scan code 2 on your card to carry on.':'This takes up to a minute. Keep this page open and it moves on by itself.'}</p>
+  <ul class="todo">${line('Wi-Fi details sent',sent||joining.ok?'ok':'on')}${line(joining.hot?`Board and phone joining ${w}`:`Board joining ${w}`,joining.ok?'ok':sent?'on':'')}${line('Next step',joining.ok?'on':'')}</ul>`}`;
 }
+async function seek(){          /* is the board on the home Wi-Fi yet? */
+  const j=joining;if(!j||view!=='next'||!j.hot||j.busy||j.ok)return;j.busy=true;
+  try{const h=await get(`http://${S.host}/api/hello`,2500);
+    if(h.dartcraft===S.id&&h.mode==='online'&&joining===j){j.ok=true;render();setTimeout(()=>{if(location.hostname===S.host){view='home';last='';poll(true)}else location.href=`http://${S.host}/`},900)}}catch{}
+  j.busy=false;
+}
+setInterval(()=>{if(view==='next'&&S&&!document.hidden){if(joining.gone)seek();render()}},1500);
 
 /* ---------- guided setup */
 const NAMES=['Kit','Wi-Fi','Account','Cameras','Calibrate'];
@@ -315,6 +330,7 @@ app.addEventListener('click',async e=>{
   if(d.net){pick=d.net==='other'?null:S.networks[+d.net];return go('join')}
   if('new' in d){b.disabled=true;return send('/api/board',{})}
   if(d.claim){const x=S.darts.claimable[+d.claim];if(await ask({t:`Use \u201c${x.name}\u201d on this board?`,p:'It stops working on the old computer.',y:'Use this one'})){b.disabled=true;send('/api/board',{id:x.id})}return}
+  if('seek' in d){during('[data-seek]','Checking',()=>Promise.all([joining.hot?seek():poll(true),new Promise(r=>setTimeout(r,2600))])).then(()=>{if(view==='next'&&!joining.ok)say('Not there yet. The page keeps checking.')});return}
   if('look' in d){during('[data-look]','Checking',()=>Promise.all([poll(true),new Promise(r=>setTimeout(r,900))]));return}
   if('cal' in d){b.disabled=true;if(await send('/api/calibrate'))go('home');return}
   if(d.post){if(await during(`[data-post="${d.post}"]`,'Checking',()=>send(d.post))&&d.post==='/api/cameras')go('home');return}
@@ -336,7 +352,7 @@ app.addEventListener('submit',async e=>{e.preventDefault();
   const ssid=pick?pick.ssid:document.getElementById('s').value,password=document.getElementById('p')?.value||'',btn=e.target.querySelector('button.b');btn.disabled=true;
   try{const r=await post('/api/connect',{ssid,password}),j=await r.json();
     if(!r.ok){btn.disabled=false;document.getElementById('fe').innerHTML=errBox(j.error);return}
-    joining={ssid,hot:S.mode==='hotspot',seen:false};S.error=null;go('next')}
+    joining={ssid,pick,hot:S.mode==='hotspot',seen:false,gone:false,ok:false,at:Date.now()};S.error=null;go('next')}
   catch{btn.disabled=false;document.getElementById('fe').innerHTML=errBox('The board didn\u2019t answer. Try again.')}
 });
 async function scan(){try{S.networks=(await(await post('/api/scan')).json()).networks||[]}catch{}last='';render()}
@@ -347,19 +363,20 @@ const get=(u,ms)=>fetch(u,{cache:'no-store',signal:AbortSignal.timeout?.(ms)}).t
 async function poll(now){
   clearTimeout(timer);
   if(!document.hidden||now){
-    try{const n=await get('/api/state',9000);
+    try{const n=await get('/api/state',view==='next'?3000:9000);if(joining)joining.gone=false;
       if(!S||S.clock===undefined){post('/api/clock',{now:Date.now(),tz:Intl.DateTimeFormat().resolvedOptions().timeZone}).catch(()=>{})}
       n.clock=1;fails=0;
       if(S&&n.version!==S.version){try{sessionStorage.setItem('dc-new',n.version)}catch{}return location.reload()}   /* the board was updated: get its new page */
       S=n;
-      if(view==='next'){if(n.mode==='connecting')joining.seen=true;else if(n.error)view='wifi';else if(joining.seen&&n.mode==='online')view='home'}
+      if(view==='next'){if(n.mode==='connecting')joining.seen=true;else if(n.error){pick=joining.pick;view='join'}else if(joining.seen&&n.mode==='online')view='home'}
       if(view==='bye'&&note==='restart'&&joining===null&&Date.now()-byeAt>40000)view='home';
-      render();drawBanner();
-    }catch{fails++;drawBanner();if(!S||!updating&&fails>3&&view==='home'){app.innerHTML=wait('Looking for your board','Check that it\u2019s plugged in and your phone is on the same Wi-Fi.');scene='lost';drawArt();last=''}}
-    if(view==='next'&&joining.hot&&S)try{const h=await get(`http://${S.host}/api/hello`,3000);if(h.dartcraft===S.id&&h.mode==='online')location.href=`http://${S.host}/`}catch{}
+      welcome();render();drawBanner();
+    }catch{if(view==='next'){joining.gone=joining.seen=true;seek()}fails++;drawBanner();if(!S||!updating&&fails>3&&view==='home'){app.innerHTML=wait('Looking for your board','Check that it\u2019s plugged in and your phone is on the same Wi-Fi.');scene='lost';drawArt();last=''}}
   }
   timer=setTimeout(poll,view==='next'?2000:3000);
 }
+/* first time on the home Wi-Fi: say so */
+function welcome(){try{const w=S.links.find(x=>x.type==='wifi');if(S.mode!=='online'||!w||sessionStorage.getItem('dc-hi'))return;sessionStorage.setItem('dc-hi',1);if(S.darts&&!S.darts.calibrated&&!S.darts.board&&view==='home')say('Connected to '+w.name+'.')}catch{}}
 let byeAt=0;new MutationObserver(()=>{if(view==='bye'&&!byeAt)byeAt=Date.now();if(view!=='bye')byeAt=0}).observe(app,{childList:true});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll(true)});
 try{const v=sessionStorage.getItem('dc-new');if(v){sessionStorage.removeItem('dc-new');say('Now on version '+v.replace(/-beta\.(\d+)$/,' beta $1')+'.')}}catch{}
