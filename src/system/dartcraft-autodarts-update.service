@@ -1,0 +1,8 @@
+[Unit]
+Description=Update Autodarts, going back if the new version does not start
+After=network-online.target dartcraft-board.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/dartcraft/current/system/autodarts-update
+Nice=10

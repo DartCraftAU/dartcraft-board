@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for Autodarts updates soon after start-up and every night
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*-*-* 04:00
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

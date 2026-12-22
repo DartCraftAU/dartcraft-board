@@ -1,0 +1,15 @@
+[Unit]
+Description=DartCraft phone setup and settings
+After=NetworkManager.service dbus.service local-fs.target
+Wants=NetworkManager.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 -I -u /opt/dartcraft/current/board.py
+Restart=always
+RestartSec=5
+NotifyAccess=main
+WatchdogSec=180
+
+[Install]
+WantedBy=multi-user.target

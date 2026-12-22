@@ -1,0 +1,43 @@
+#!/bin/bash
+# Keeps Autodarts up to date, and goes back to the version before if the new one doesn't start.
+set -u
+STATE=${DC_STATE:-/var/lib/dartcraft}
+API=${DC_AUTODARTS:-http://127.0.0.1:3180}
+AD_USER=$(python3 -c 'import json;print(json.load(open("/etc/dartcraft/board.json")).get("user","autodarts"))' 2>/dev/null || echo autodarts)
+AD_HOME=$(getent passwd "$AD_USER" | cut -d: -f6)
+AD_UID=$(id -u "$AD_USER")
+BIN="$AD_HOME/.local/share/autodarts/autodarts"
+PAUSE="$STATE/autodarts-update-pause"
+
+as_user() { runuser -u "$AD_USER" -- env HOME="$AD_HOME" USER="$AD_USER" XDG_RUNTIME_DIR="/run/user/$AD_UID" PATH="$AD_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" NO_COLOR=1 "$@"; }
+version() { as_user "$BIN" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' | head -1; }
+healthy() {
+  for _ in $(seq "${DC_TRIES:-60}"); do
+    curl -fs -m 3 -o /dev/null "$API/api/system" && return 0
+    sleep 2
+  done
+  return 1
+}
+
+[ -x "$BIN" ] || { echo "Autodarts is not installed"; exit 1; }
+# After a bad update, leave the working version alone for a week (the button still works)
+if [ "${1:-}" != "--now" ] && [ -n "$(find "$PAUSE" -mtime -7 2>/dev/null)" ]; then
+  echo "Automatic updates are paused after a version that did not start"; exit 0
+fi
+was_fine=no; curl -fs -m 5 -o /dev/null "$API/api/system" && was_fine=yes
+before=$(version)
+echo "Looking for a newer Autodarts than ${before:-unknown}"
+as_user "$BIN" update </dev/null || { echo "Could not check right now"; exit 1; }
+after=$(version)
+if [ -n "$after" ] && [ "$before" = "$after" ]; then echo "Autodarts $after is up to date"; exit 0; fi
+echo "Updated from $before to ${after:-unknown}, restarting it"
+as_user systemctl --user restart autodarts.service
+if healthy; then rm -f "$PAUSE"; echo "Autodarts $after is running"; exit 0; fi
+if [ "$was_fine" = yes ] && [ -n "$before" ]; then
+  echo "Autodarts $after did not start, going back to $before"
+  touch "$PAUSE"
+  as_user bash -c 'set -o pipefail; curl -fsSL https://autodarts.sh | bash -s -- --headless -V "$1" --no-color' _ "$before" </dev/null
+  as_user systemctl --user restart autodarts.service
+  healthy && echo "Back on Autodarts $before"
+fi
+exit 1

@@ -1,0 +1,141 @@
+#!/bin/bash
+# Makes a clean SD card image from this board, ready to flash onto as many cards as you like.
+#   sudo dartcraft-image
+# The board itself isn't changed. Wi-Fi, Autodarts account, calibration, passwords, keys and logs stay
+# out of the image, and it is checked for them before it is finished. Needs about 8 GB free.
+set -euo pipefail
+[ "$(id -u)" -eq 0 ] || { echo "Run: sudo dartcraft-image"; exit 1; }
+say() { printf '\n== %s\n' "$*"; }
+die() { echo "STOPPED: $*" >&2; exit 1; }
+
+# The overrides are only for testing this script on another computer
+SRC=${DC_SRC:-/}
+OUT=${DC_OUT:-/var/tmp/dartcraft-image}
+if [ -z "${DC_DISK:-}" ]; then
+  ROOTDEV=$(findmnt -no SOURCE /)
+  BOOT=""; for b in /boot/firmware /boot; do mountpoint -q "$b" && { BOOT=$b; break; }; done
+  [ -n "$BOOT" ] || die "no boot partition found"
+  DISK=/dev/$(lsblk -no PKNAME "$ROOTDEV")
+  BOOTDEV=$(findmnt -no SOURCE "$BOOT")
+  FREE=$(df --output=avail -m /var/tmp | tail -1)
+  [ "$FREE" -gt 7000 ] || die "only ${FREE} MB free, at least 7000 MB is needed. Use a 32 GB card for this board."
+  UUID_ROOT=$(blkid -s UUID -o value "$ROOTDEV"); UUID_BOOT=$(blkid -s UUID -o value "$BOOTDEV")
+else
+  DISK=$DC_DISK; BOOT=$DC_BOOT; UUID_ROOT=$DC_UUID_ROOT; UUID_BOOT=$DC_UUID_BOOT
+fi
+AD_USER=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("user","autodarts"))' "${SRC%/}/etc/dartcraft/board.json")
+H=home/$AD_USER
+TABLE=$(sfdisk -d "$DISK")
+OLD_ID=$(sed -n 's/^label-id: 0x//p' <<<"$TABLE")
+[ "$(grep -c 'start=' <<<"$TABLE")" -eq 2 ] || die "expected exactly two partitions on the card"
+field() { grep 'start=' <<<"$TABLE" | sed -n "$1p" | sed -nE "s/.*$2= *([0-9a-fA-F]+).*/\1/p"; }
+P1=$(field 1 start); P1LEN=$(field 1 size); P2=$(field 2 start); P1TYPE=$(field 1 type)
+
+NAME="dartcraft-board-$(cat "${SRC%/}/opt/dartcraft/current/VERSION")-$(date +%Y%m%d)"
+W=$OUT/work; R=$W/root; B=$W/boot
+rm -rf "$W"; mkdir -p "$R" "$B"
+AD_UID=$(id -u "$AD_USER" 2>/dev/null || echo 0)
+adsvc() { [ -n "${DC_DISK:-}" ] || runuser -u "$AD_USER" -- env XDG_RUNTIME_DIR="/run/user/$AD_UID" systemctl --user "$1" autodarts.service || true; }
+cleanup() { adsvc start; rm -rf "$W"; }
+trap cleanup EXIT
+
+say "Copying the system (Autodarts pauses for a few minutes)"
+adsvc stop
+sync
+rsync -aHAXx --numeric-ids \
+  --exclude='/proc/*' --exclude='/sys/*' --exclude='/dev/*' --exclude='/run/*' --exclude='/tmp/*' --exclude='/var/tmp/*' \
+  --exclude='/mnt/*' --exclude='/media/*' --exclude=/lost+found --exclude='/boot/firmware/*' \
+  --exclude='/etc/NetworkManager/system-connections/*' --exclude='/etc/netplan/*' --exclude='/var/lib/NetworkManager/*' \
+  --exclude='/etc/wpa_supplicant/*.conf' --exclude='/var/lib/dhcp/*' --exclude='/var/lib/dhcpcd/*' \
+  --exclude='/etc/ssh/ssh_host_*' --exclude='/etc/machine-id' --exclude='/var/lib/dbus/machine-id' \
+  --exclude='/var/lib/systemd/random-seed' --exclude='/var/lib/systemd/coredump/*' --exclude='/var/lib/cloud/*' \
+  --exclude='/etc/shadow-' --exclude='/etc/gshadow-' --exclude='/var/backups/*' --exclude='/var/lib/sudo/*' \
+  --exclude='/var/cache/apt/archives/*.deb' --exclude='/var/lib/apt/lists/*' --exclude='/var/swap' --exclude='/swapfile' \
+  --include='/var/log/**/' --exclude='/var/log/**' --include='/var/log.hdd/**/' --exclude='/var/log.hdd/**' \
+  --exclude='/var/lib/dartcraft/*' --exclude='/root/.*' --exclude="/$H/.ssh" --exclude="/$H/.cache" \
+  --exclude="/$H/.*_history" --exclude="/$H/.lesshst" --exclude="/$H/.wget-hsts" --exclude="/$H/.python_history" \
+  --exclude="/$H/.config/autodarts/*" --exclude="/$H/.local/state/autodarts/*" \
+  "${SRC%/}/" "$R/" || [ $? -eq 24 ]
+if [ "${BOOT%/}" = "${SRC%/}/boot" ]; then find "$R/boot" -mindepth 1 -delete; fi
+rsync -rt --exclude='System Volume Information' "$BOOT/" "$B/"
+adsvc start
+
+say "Making the copy factory new"
+NEW_ID=$(od -An -N4 -tx4 /dev/urandom | tr -d ' \n')
+NEW_ROOT=$(cat /proc/sys/kernel/random/uuid)
+NEW_BOOT=$(od -An -N4 -tx4 /dev/urandom | tr -d ' \n' | tr 'a-f' 'A-F')
+for f in "$R/etc/fstab" "$B/cmdline.txt" "$B/armbianEnv.txt" "$B/extlinux/extlinux.conf"; do
+  [ -f "$f" ] && sed -i "s/$OLD_ID/$NEW_ID/gI; s/$UUID_ROOT/$NEW_ROOT/g; s/$UUID_BOOT/${NEW_BOOT:0:4}-${NEW_BOOT:4}/g" "$f"
+done
+grep -qE "$NEW_ID|$NEW_ROOT" "$R/etc/fstab" || die "could not set the new card IDs"
+grep -qsE "$NEW_ID|$NEW_ROOT" "$B/cmdline.txt" "$B/armbianEnv.txt" || die "could not set the new start-up IDs"
+: >"$R/etc/machine-id"
+touch "$R/etc/dartcraft/first-boot"
+mkdir -p "$R/var/lib/dartcraft" "$R/boot/firmware"
+if [ -d "$R/usr/share/netplan" ]; then
+  (umask 077; printf 'network:\n  version: 2\n  renderer: NetworkManager\n' >"$R/etc/netplan/01-dartcraft.yaml")
+fi
+[ -d "$R/etc/cloud" ] && touch "$R/etc/cloud/cloud-init.disabled"
+rm -f "$B/user-data" "$B/network-config" "$B/meta-data" "$B/wpa_supplicant.conf" "$B/userconf" "$B/userconf.txt" "$B/ssh" "$B/ssh.txt"
+[ -f "$B/system.cfg" ] && sed -i -E "s/^(WIFI_(SSID|PASSWD)=).*/\1''/" "$B/system.cfg"
+# Remote login (SSH) is off on every board made from this image. The login password stays the one you chose
+# in Raspberry Pi Imager, the same on every board, for when support needs it. Direct root login is locked.
+sed -i -E "s/^root:[^:]*:/root:!:/" "$R/etc/shadow"
+rm -f "$R"/etc/systemd/system/multi-user.target.wants/ssh.service "$R"/etc/systemd/system/sockets.target.wants/ssh.socket "$R"/etc/systemd/system/sshd.service
+rm -f "$R"/etc/sudoers.d/010_pi-nopasswd "$R"/etc/sudoers.d/90-cloud-init-users
+python3 - "$R/etc/dartcraft/board.json" <<'PY'
+import json, sys
+c = json.load(open(sys.argv[1]))
+c["update_url"] = c.pop("customer_update_url", "")      # customers never look at the workshop server
+json.dump(c, open(sys.argv[1], "w"), indent=1)
+PY
+
+say "Checking that nothing personal is left"
+bad=()
+[ -s "$R/etc/machine-id" ] && bad+=("machine ID")
+compgen -G "$R/etc/systemd/system/*.wants/ssh.s*" >/dev/null && bad+=("remote login is still on")
+for f in "$R"/etc/ssh/ssh_host_* "$R"/etc/NetworkManager/system-connections/* "$R"/etc/netplan/90-* \
+         "$R/$H"/.config/autodarts/* "$R/$H"/.local/state/autodarts/* "$R/$H/.ssh" "$R/$H"/.*_history "$R"/root/.bash_history "$R"/root/.ssh; do
+  [ -e "$f" ] && bad+=("${f#"$R"}")
+done
+grep -qE '^WIFI_PASSWD=.?[^'"'"'"[:space:]]' "$B/system.cfg" 2>/dev/null && bad+=("Wi-Fi password in system.cfg")
+# This board's real secrets must not appear anywhere in the copy
+SECRETS=$(mktemp); chmod 600 "$SECRETS"
+{
+  grep -rhoP '^\s*(psk|password)\s*[=:]\s*"?\K[^"]{8,}' "${SRC%/}/etc/NetworkManager/system-connections" "${SRC%/}/etc/netplan" 2>/dev/null || true
+  grep -rhoE '[A-Za-z0-9._~+/=-]{24,}' "${SRC%/}/$H/.config/autodarts" 2>/dev/null | grep -vE '^(https?:|/)|autodarts' || true
+} | awk 'length($0)>=8' | sort -u >"$SECRETS"
+if [ -s "$SECRETS" ]; then
+  hits=$(grep -rIlF -f "$SECRETS" "$R" "$B" 2>/dev/null | head -5 || true)
+  [ -n "$hits" ] && bad+=("private values in: $(sed "s#^$W##" <<<"$hits" | tr '\n' ' ')")
+fi
+echo "Looked for $(wc -l <"$SECRETS") private values"; rm -f "$SECRETS"
+if [ ${#bad[@]} -gt 0 ]; then printf '  %s\n' "${bad[@]}"; die "the image is not clean, so it was not made"; fi
+echo "Clean"
+
+say "Building the image"
+USED=$(du -sm --apparent-size "$R" | cut -f1)
+P2MB=$((USED * 125 / 100 + 500))
+IMG=$OUT/$NAME.img
+rm -f "$IMG" "$IMG.xz"
+truncate -s $((P2 * 512 + P2MB * 1048576)) "$IMG"
+dd if="$DISK" of="$IMG" bs=512 count="$P1" conv=notrunc status=none     # some boards keep their boot loader here
+printf 'label: dos\nlabel-id: 0x%s\nunit: sectors\n\nstart=%s, size=%s, type=%s, bootable\nstart=%s, size=%s, type=83\n' \
+  "$NEW_ID" "$P1" "$P1LEN" "$P1TYPE" "$P2" $((P2MB * 2048)) | sfdisk -q --no-reread --no-tell-kernel --wipe never "$IMG"
+truncate -s $((P1LEN * 512)) "$W/p1"
+mkfs.vfat -F 32 -i "$NEW_BOOT" -n BOOT "$W/p1" >/dev/null
+(cd "$B" && find . -mindepth 1 -maxdepth 1 -print0 | xargs -0 -r mcopy -s -p -m -i "$W/p1" -t ::) 2>/dev/null ||
+  (cd "$B" && mcopy -s -m -i "$W/p1" ./* ::)
+mkfs.ext4 -q -F -L rootfs -U "$NEW_ROOT" -O ^metadata_csum_seed,^orphan_file -d "$R" "$W/p2" "${P2MB}M" 2>/dev/null ||
+  mkfs.ext4 -q -F -L rootfs -U "$NEW_ROOT" -d "$R" "$W/p2" "${P2MB}M"
+e2fsck -fn "$W/p2" >/dev/null || die "the new file system has errors"
+dd if="$W/p1" of="$IMG" bs=512 seek="$P1" conv=notrunc,sparse status=none
+dd if="$W/p2" of="$IMG" bs=512 seek="$P2" conv=notrunc,sparse status=none
+rm -rf "$W"
+
+say "Packing (about 20 to 40 minutes on a small board)"
+xz -T0 -3 --memlimit-compress=40% "$IMG"
+(cd "$OUT" && sha256sum "$NAME.img.xz" >"$NAME.img.xz.sha256")
+chmod 755 "$OUT"; chmod 644 "$OUT"/*
+say "Done: $(du -h "$IMG.xz" | cut -f1)  $IMG.xz"
+echo "Copy it to your PC, then flash it with Raspberry Pi Imager (Use custom, and no to any customisation)."

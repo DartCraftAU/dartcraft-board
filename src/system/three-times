@@ -1,0 +1,16 @@
+#!/bin/sh
+# Counts starts that were cut short. A start that lasts 45 seconds sets the count back to zero.
+D=/var/lib/dartcraft
+mkdir -p "$D"
+n=$(cat "$D/starts" 2>/dev/null)
+case "$n" in ''|*[!0-9]*) n=0 ;; esac
+n=$((n + 1))
+if [ "$n" -ge 3 ]; then
+  touch "$D/open-hotspot"
+  n=0
+fi
+echo "$n" > "$D/starts"
+sync "$D/starts" "$D"
+sleep 45
+echo 0 > "$D/starts"
+sync "$D/starts"

@@ -1,0 +1,83 @@
+"""Settings and small helpers shared by the DartCraft board software."""
+import json, os, re, subprocess, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CONF = os.environ.get("DC_CONF", "/etc/dartcraft/board.json")
+STATE = os.environ.get("DC_STATE", "/var/lib/dartcraft")
+SPEED = float(os.environ.get("DC_SPEED", "1"))          # tests only: shortens every wait
+
+DEFAULTS = {
+    "hotspot": "DartCraft-Setup",
+    "hotspot_password": "darts1234",
+    "hostname": "dartcraft",
+    "board_name": "DartCraft",
+    "user": "autodarts",
+    "update_url": "",
+    "play_url": "https://play.autodarts.com",
+    "help_url": "https://dartcraft.com.au",
+}
+
+
+def load_conf():
+    try:
+        with open(CONF) as f:
+            return {**DEFAULTS, **json.load(f)}
+    except (OSError, ValueError):
+        return dict(DEFAULTS)
+
+
+CFG = load_conf()
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def nap(seconds):
+    time.sleep(seconds * SPEED)
+
+
+def read(path, default=""):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()
+    except OSError:
+        return default
+
+
+def write_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".new"
+    with open(tmp, "w") as f:
+        json.dump(data, f)
+        f.flush()
+        os.fsync(f.fileno())        # survives the plug being pulled straight after
+    os.replace(tmp, path)
+
+
+def read_json(path):
+    try:
+        d = json.loads(read(path, "{}"))
+        return d if isinstance(d, dict) else {}
+    except ValueError:
+        return {}
+
+
+def run(*cmd, timeout=60, stdin=None):
+    """Returns (exit code, output, error text). Never raises."""
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout, input=stdin,
+                           env={**os.environ, "LC_ALL": "C.UTF-8", "LANGUAGE": "C", "NO_COLOR": "1"})
+        return p.returncode, p.stdout, p.stderr.strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, "", str(e)
+
+
+def unit_id():
+    """Four characters that identify this board, always the same for the same hardware."""
+    for p in ("/sys/class/net/eth0/address", "/sys/class/net/end0/address", "/sys/class/net/wlan0/address"):
+        mac = re.sub(r"[^0-9a-fA-F]", "", read(p))
+        if len(mac) == 12 and int(mac, 16):
+            return mac[-4:].upper()
+    serial = re.sub(r"[^0-9a-fA-F]", "", read("/proc/device-tree/serial-number"))
+    return serial[-4:].upper() or "0000"

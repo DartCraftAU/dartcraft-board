@@ -1,0 +1,12 @@
+[Unit]
+Description=DartCraft: unplugging three times in a row opens the setup hotspot
+DefaultDependencies=no
+After=local-fs.target
+Before=dartcraft-board.service
+
+[Service]
+Type=simple
+ExecStart=/opt/dartcraft/current/system/three-times
+
+[Install]
+WantedBy=multi-user.target

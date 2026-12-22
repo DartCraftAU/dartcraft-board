@@ -1,0 +1,293 @@
+"""Talks to Autodarts on this board: sign-in, creating the board, cameras, calibration."""
+import json, os, threading, time
+import urllib.error, urllib.request
+
+from common import CFG, STATE, log, nap, read_json, write_json
+
+API = os.environ.get("DC_AUTODARTS", "http://127.0.0.1:3180")
+CAMFILE = os.path.join(STATE, "cameras.json")
+FIRST_CHOICE = (1280, 720)
+
+
+def api(method, path, body=None, timeout=10):
+    """Returns (status, answer). Status 0 means Autodarts did not answer."""
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(API + path, data=data, method=method)
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            code, raw = r.status, r.read()
+    except urllib.error.HTTPError as e:
+        code, raw = e.code, e.read()
+    except (OSError, ValueError):
+        return 0, None
+    try:
+        return code, json.loads(raw) if raw.strip() else None
+    except ValueError:
+        return code, None
+
+
+def obj(answer):
+    return answer if isinstance(answer, dict) else {}
+
+
+class Darts:
+    def __init__(self):
+        self.lock = threading.Lock()        # one change at a time
+        self.busy = ""                      # shown on the page while something runs
+        self.error = ""
+        self.boards, self.boards_at = None, 0.0
+        self.cam_note = ""
+        self.down_since = None
+        self.restart = lambda: False        # set by board.py: restarts Autodarts
+        self.failed_before_first = False    # calibration failed on a board that never had one
+
+    # ---- what the page shows
+    def state(self):
+        code, user = api("GET", "/api/user", timeout=5)
+        if code != 200 or not isinstance(user, dict):
+            return {"running": False, "busy": self.busy, "error": self.error}
+        system = obj(api("GET", "/api/system", timeout=5)[1])
+        status, login = obj(system.get("status")), obj(user.get("login"))
+        board = obj(obj(system.get("config")).get("auth")).get("boardId") or ""
+        out = {"running": True, "signed_in": bool(user.get("signedIn")), "user": user.get("name") or "",
+               "login": {"active": bool(login.get("active")), "url": login.get("verificationUriComplete") or "",
+                         "code": login.get("userCode") or "", "error": login.get("error") or ""},
+               "board": board, "pending": bool(status.get("setupPending")),
+               "calibrated": bool(status.get("calibrated")) and not read_json(CAMFILE).get("recalibrate"),
+               "busy": self.busy, "error": self.error}
+        if out["calibrated"] and self.failed_before_first:      # sorted out since, for example in the board manager
+            self.error = out["error"] = ""
+            self.failed_before_first = False
+        if out["signed_in"]:
+            b = self.list_boards()
+            if b is not None:
+                out["claimable"] = [{"id": x.get("id"), "name": x.get("name") or "Board"} for x in b.get("claimable") or []]
+                out["can_create"], out["hint"] = bool(b.get("canCreate", True)), b.get("createHint") or ""
+                out["board_name"] = next((x.get("name") for x in b.get("all") or [] if x.get("id") == board), "") or ""
+        return out
+
+    def list_boards(self, fresh=False):
+        if fresh or self.boards is None or time.monotonic() - self.boards_at > 20:
+            code, b = api("GET", "/api/user/boards", timeout=15)
+            if code == 200 and isinstance(b, dict):
+                self.boards, self.boards_at = b, time.monotonic()
+        return self.boards
+
+    # ---- account
+    def sign_in(self):
+        code, user = api("GET", "/api/user")
+        if code == 200 and isinstance(user, dict) and not user.get("signedIn") and not obj(user.get("login")).get("active"):
+            api("POST", "/api/user/login", timeout=20)
+
+    def use_board(self, board_id=None, name=""):
+        """Put this unit on the account: move an existing board here, or make a new one."""
+        if not self.lock.acquire(blocking=False):
+            return
+        try:
+            self.error = ""
+            self.busy = "Moving your board here" if board_id else "Creating your board"
+            if board_id:
+                code, _ = api("POST", "/api/user/boards/claim", {"boardId": board_id}, timeout=30)
+            else:
+                code, _ = api("POST", "/api/user/boards", {"name": (name.strip() or CFG["board_name"])[:40]}, timeout=30)
+            log("board", "moved" if board_id else "created", "answer", code)
+            if code not in (200, 201, 204):
+                self.error = "Autodarts did not accept that. Please try again."
+                return
+            api("POST", "/api/setup/finish", timeout=20)
+            nap(2)
+            self.list_boards(fresh=True)
+        finally:
+            self.busy = ""
+            self.lock.release()
+
+    # ---- cameras
+    def cameras(self):
+        """What is plugged in and what Autodarts uses. Small boards also list their own video chips and
+        Autodarts can start out with those selected, so only devices that send pictures count."""
+        _, cfg = api("GET", "/api/config", timeout=5)
+        _, devs = api("GET", "/api/devices", timeout=5)
+        if not isinstance(cfg, dict) or not isinstance(devs, list):
+            return None
+        cam = obj(cfg.get("cam"))
+        fps = cam.get("fps") or 30
+        real, listed = {}, set()
+        for d in devs:
+            listed.add(d.get("id"))
+            sizes = {(r.get("width") or 0, r.get("height") or 0)
+                     for f in d.get("formats") or [] if f.get("name") == "MJPG"
+                     for r in f.get("resolutions") or [] if max(r.get("framerates") or [0]) >= fps}
+            sizes = {s for s in sizes if s[0] >= 640}
+            if d.get("id") and sizes:
+                real[d["id"]] = sizes
+        chosen = [i for i in cam.get("cams") or [] if i]
+        ids = [i for i in chosen if i in real]
+        shared = set.intersection(*(real[i] for i in ids)) if ids else set()
+        want = FIRST_CHOICE[0] * FIRST_CHOICE[1]
+        sizes = sorted(shared, key=lambda s: (s != FIRST_CHOICE, abs(s[0] * s[1] - want)))
+        live = obj(api("GET", "/api/cams/stats", timeout=5)[1]).get("fps") or []
+        return {"chosen": chosen, "ids": ids, "real": sorted(real), "fps": fps, "sizes": sizes, "live": live,
+                "junk": sum(i in listed and i not in real for i in chosen),     # selected, but not a camera
+                "gone": sum(i not in listed for i in chosen),                   # selected, but unplugged
+                "size": [cam.get("width"), cam.get("height")]}
+
+    def needs_choosing(self, info):
+        """A choice made by hand stays, and an unplugged camera keeps its place, so pushing a loose cable
+        back in just works. Only step in when something plugged in ought to be used and isn't."""
+        if not info["real"] or len(info["real"]) > 4:
+            return False
+        unused = set(info["real"]) - set(info["ids"])
+        plugged = read_json(CAMFILE).get("plugged")
+        return bool(info["junk"] or (unused and (len(info["ids"]) < 3 or info["gone"] or (plugged and plugged != info["real"]))))
+
+    def choose(self, info):
+        """Select every real camera. Cameras that were right keep their place."""
+        new = [i for i in info["real"] if i not in info["ids"]]
+        ids = [i if i in info["ids"] else new.pop(0) if new else None for i in info["chosen"]]
+        ids = [i for i in ids if i] + new
+        code, _ = api("PATCH", "/api/config", {"cam": {"cams": ids}})
+        now = self.cameras()
+        done = bool(now) and now["chosen"] == ids
+        log("cameras selected:", len(ids), "answer", code, "ok" if done else "did not stick")
+        if done:
+            write_json(CAMFILE, {**read_json(CAMFILE), "recalibrate": True})
+        return now if done else None
+
+    def streaming(self, count, fps):
+        """True when every camera keeps up a steady picture."""
+        api("PUT", "/api/start")
+        nap(10)
+        worst = None
+        for _ in range(3):
+            live = obj(api("GET", "/api/cams/stats")[1]).get("fps") or []
+            if len(live) != count:
+                return False
+            worst = live if worst is None else [min(a, b) for a, b in zip(worst, live)]
+            nap(2)
+        return bool(worst) and min(worst) >= fps * 0.6
+
+    def check_cameras(self):
+        """Select the real cameras, then keep the first picture size at which every one really works."""
+        if not self.lock.acquire(blocking=False):
+            return
+        try:
+            info = self.cameras()
+            if not info or not info["real"]:
+                self.cam_note = "No cameras found. Check that each cable is pushed in, then try again."
+                return
+            self.busy, self.cam_note = "Setting up your cameras", ""
+            chosen = self.needs_choosing(info)
+            if chosen:
+                new = self.choose(info)
+                if not new:
+                    self.cam_note = "The cameras could not be selected. Restart the board, then check again."
+                    self.remember(info, False)
+                    return
+                info = new
+            if not info["ids"]:
+                self.cam_note = "No cameras are selected. Open Camera pictures in Settings to choose them."
+                self.remember(info, False)
+                return
+            n, before = len(info["ids"]), info["size"]
+            current = tuple(before) if before[0] else None
+            order = ([current] if current else []) + [s for s in info["sizes"] if s != current]
+            for w, h in order[:6]:
+                if (w, h) != current:
+                    api("PATCH", "/api/config", {"cam": {"width": w, "height": h}})
+                ok = self.streaming(n, info["fps"])
+                if not ok and chosen:       # a new selection may need Autodarts to start again
+                    chosen = False
+                    self.restart()
+                    for _ in range(30):
+                        nap(2)
+                        if api("GET", "/api/system", timeout=3)[0] == 200:
+                            break
+                    ok = self.streaming(n, info["fps"])
+                log("cameras", n, f"{w}x{h}", "ok" if ok else "not steady")
+                current = (w, h)
+                if ok:
+                    self.remember(info, True)
+                    return
+            if before[0]:
+                api("PATCH", "/api/config", {"cam": {"width": before[0], "height": before[1]}})
+            self.remember(info, False)
+            self.cam_note = "Not every camera is giving a steady picture. Swap the camera cables to other USB ports, then check again."
+        finally:
+            self.busy = ""
+            self.lock.release()
+
+    @staticmethod
+    def remember(info, ok):
+        write_json(CAMFILE, {**read_json(CAMFILE), "ids": sorted(info["ids"]), "plugged": info["real"], "ok": ok})
+
+    def calibrate(self):
+        info = self.cameras()
+        if info and self.needs_choosing(info):
+            self.check_cameras()            # pointless to calibrate before the cameras are right
+            info = self.cameras()
+        if not self.lock.acquire(blocking=False):
+            return
+        try:
+            self.error = ""
+            if not info or len(info["ids"]) < 3:
+                self.error = self.cam_note or "At least 3 cameras are needed. Check the camera cables, then try again."
+                return
+            self.busy = "Calibrating. Keep clear of the board"
+            first = not obj(obj(api("GET", "/api/system")[1]).get("status")).get("calibrated")
+            if not self.streaming(len(info["ids"]), info["fps"]):
+                self.error = "Not every camera is giving a picture yet. Check the camera cables, then try again."
+                return
+            code, _ = api("POST", "/api/config/calibration/auto", timeout=120)
+            log("calibration answer", code)
+            done = False
+            for _ in range(15):
+                if code not in (200, 201, 202, 204):
+                    break
+                if obj(obj(api("GET", "/api/system")[1]).get("status")).get("calibrated"):
+                    done = True
+                    break
+                nap(2)
+            if done:
+                write_json(CAMFILE, {**read_json(CAMFILE), "recalibrate": False})
+            else:
+                self.failed_before_first = first
+                self.error = ("Calibration didn\u2019t work. Take every dart out, turn the light ring on, make sure nothing "
+                              "blocks the cameras, then try again.")
+        finally:
+            self.busy = ""
+            self.lock.release()
+
+    # ---- runs in the background so nothing depends on the phone staying on the page
+    def loop(self):
+        while True:
+            nap(6)
+            try:
+                s = self.state()
+                if not s["running"]:
+                    now = time.monotonic()
+                    self.down_since = self.down_since or now
+                    if now - self.down_since > 300:
+                        log("Autodarts has not answered for 5 minutes, restarting it")
+                        self.restart()
+                        self.down_since = now
+                    continue
+                self.down_since = None
+                if self.busy:
+                    continue
+                if s["signed_in"]:
+                    if not s["board"]:
+                        now_list = self.list_boards(fresh=True)     # never decide from an old list
+                        if now_list and now_list.get("canCreate", True) and not now_list.get("claimable") and not s["error"]:
+                            self.use_board()
+                            continue
+                    elif s["pending"]:
+                        api("POST", "/api/setup/finish", timeout=20)
+                cams = self.cameras()       # a new, missing or swapped camera is checked by itself
+                seen = read_json(CAMFILE)
+                if cams and cams["real"] and (self.needs_choosing(cams) and seen.get("plugged") != cams["real"]
+                                              or not cams["gone"] and sorted(cams["ids"]) != seen.get("ids")):
+                    self.check_cameras()
+            except Exception as e:
+                log("autodarts:", repr(e))

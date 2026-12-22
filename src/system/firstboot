@@ -1,0 +1,10 @@
+#!/bin/sh
+# Grows the system to fill the SD card and makes this board's own SSH keys.
+root=$(findmnt -no SOURCE /)
+disk=/dev/$(lsblk -no PKNAME "$root")
+part=$(cat "/sys/class/block/$(basename "$root")/partition")
+growpart "$disk" "$part" || true
+resize2fs "$root" || true
+ssh-keygen -A
+rm -f /etc/dartcraft/first-boot
+sync

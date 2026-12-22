@@ -1,0 +1,6 @@
+[Unit]
+Description=Install newer DartCraft board software
+
+[Service]
+Type=oneshot
+ExecStart=/opt/dartcraft/current/system/dartcraft-update install

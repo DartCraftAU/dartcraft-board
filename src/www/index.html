@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#000000"><meta name="apple-mobile-web-app-title" content="DartCraft">
+<title>DartCraft</title>
+<style>
+@font-face{font-family:Figtree;src:url(/figtree.woff2) format("woff2");font-weight:300 900;font-display:swap}
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:#000;font:18px/1.5 Figtree,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:#000;color:#fff;padding:16px 20px}
+header div,main{max-width:560px;margin:0 auto}
+header div{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:32px}
+header b{font-size:20px;font-weight:800}
+header button{background:none;border:0;color:#fff;font:inherit;font-size:16px;font-weight:600;padding:6px 0;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+main{padding:28px 20px 64px}
+h1{font-size:33px;line-height:1.12;font-weight:800;margin:0 0 12px;text-wrap:balance}
+h2{font-size:20px;font-weight:700;margin:0 0 4px}
+p{margin:0 0 18px}.dim{color:#555}.small{font-size:16px}
+button.b,a.b{font:inherit;font-weight:700;border:2px solid #000;border-radius:999px;padding:14px 26px;background:#000;color:#fff;cursor:pointer;display:block;width:100%;text-decoration:none;text-align:center;margin:0 0 12px}
+.b.alt{background:#fff;color:#000}.b.sm{display:inline-block;width:auto;padding:9px 20px;font-size:16px;margin:0 8px 8px 0}
+.b:disabled{opacity:.45;cursor:default}.b.red{border-color:#b00020;color:#b00020;background:#fff}
+header :focus-visible{outline-color:#fff}:focus-visible{outline:3px solid #000;outline-offset:3px}
+.done{list-style:none;padding:0;margin:0 0 26px;display:flex;gap:6px}
+.done li{flex:1;border-top:5px solid #d6d6d6;padding-top:7px;font-size:14px;color:#555}
+.done li.on{border-color:#000;color:#000;font-weight:700}.done li.ok{border-color:#000;color:#000}
+.nets{list-style:none;margin:0 0 18px;padding:0;border-top:1px solid #ddd}
+.nets button{font:inherit;width:100%;background:none;color:#000;border:0;border-bottom:1px solid #ddd;padding:16px 2px;display:flex;justify-content:space-between;gap:12px;text-align:left;font-weight:600;cursor:pointer}
+.nets button:disabled{color:#767676;cursor:default}
+.nets span:first-child{overflow-wrap:anywhere}.nets span+span{color:#555;font-weight:400;white-space:nowrap}
+label{display:block;font-weight:700;margin:0 0 6px}
+input[type=text],input[type=password]{font:inherit;width:100%;padding:14px;border:2px solid #000;border-radius:10px;margin:0 0 14px;background:#fff;color:#000}
+.check{display:flex;gap:10px;align-items:center;font-weight:400;margin-bottom:20px}.check input{width:22px;height:22px;accent-color:#000}
+details h2{margin-top:24px}
+.err{border:2px solid #b00020;color:#b00020;border-radius:10px;padding:12px 14px;font-weight:600}
+.code{font-size:30px;font-weight:800;letter-spacing:.08em}
+.addr{font-weight:800;overflow-wrap:anywhere}
+ol.next{padding-left:24px;margin:0 0 20px}ol.next li{margin-bottom:12px}
+.set{list-style:none;margin:0;padding:0}.set>li{border-top:1px solid #ddd;padding:20px 0}.set p{margin-bottom:12px}
+summary{font-weight:700;font-size:20px;cursor:pointer;padding:18px 0;border-top:1px solid #ddd}
+.spin{width:44px;height:44px;border:5px solid #ddd;border-top-color:#000;border-radius:50%;margin:8px 0 24px;animation:s 1s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.spin{animation-duration:4s}}
+#say{position:fixed;left:20px;right:20px;bottom:20px;max-width:520px;margin:0 auto;background:#000;color:#fff;border-radius:12px;padding:14px 18px;font-weight:600}
+#say:empty{display:none}
+#banner{background:#f1f1f1;border-bottom:1px solid #000}#banner>div{max-width:560px;margin:0 auto;padding:16px 20px 8px}#banner:empty{display:none}
+#banner p{margin:0 0 12px}.note{border:2px solid #000;border-radius:10px;padding:14px 16px;margin:0 0 20px}.note p{margin:0 0 10px}
+</style></head><body>
+<header><div><b>DartCraft</b><button id="menu" hidden>Settings</button></div></header>
+<div id="banner" role="status"></div><main id="app"><div class="spin"></div></main><div id="say" role="status"></div>
+<script>
+const app=document.getElementById('app'),menu=document.getElementById('menu'),sayBox=document.getElementById('say');
+let S=null,view='home',pick=null,note='',last='',fails=0,touched=0,joining=null,signAsked=0,sayT=0;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const post=(p,b={})=>fetch(p,{method:'POST',headers:{'Content-Type':'application/json','X-DartCraft':'1'},body:JSON.stringify(b)});
+async function send(p,b){try{const r=await post(p,b),j=await r.json().catch(()=>({}));if(!r.ok)say(j.error||'That did not work.');else if(j.message)say(j.message);poll(true);return r.ok}catch{say('The board didn\u2019t answer. Try again.');return false}}
+function say(t){sayBox.textContent=t;clearTimeout(sayT);sayT=setTimeout(()=>sayBox.textContent='',6000)}
+function go(v){view=v;last='';note='';render();scrollTo(0,0)}
+function touch(){if(Date.now()-touched>15000){touched=Date.now();post('/api/touch').catch(()=>{})}}
+document.addEventListener('input',touch);document.addEventListener('click',touch);
+const wait=(h,p='')=>`<h1>${h}</h1><div class="spin"></div>${p?`<p class="dim">${p}</p>`:''}`;
+const errBox=e=>e?`<p class="err" role="alert">${esc(e)}</p>`:'';
+
+function render(){
+  if(!S)return;
+  const hot=S.mode==='hotspot';
+  menu.hidden=hot||view==='next'||view==='bye';menu.textContent=view==='settings'?'Close':'Settings';
+  const h=view==='next'?nextView():view==='bye'?`<h1>${note==='off'?'Turning off':'Restarting'}</h1><p>${note==='off'?'Wait 20 seconds, then you can unplug it.':note==='reset'?`Everything has been cleared. In about 2 minutes, join the Wi-Fi <b>${esc(S.hotspot)}</b> to set it up again.`:'This page comes back by itself in about a minute.'}</p>`:
+    view==='join'?joinView():hot||view==='wifi'?wifiView(hot):view==='settings'?settingsView():homeView();
+  if(h===last)return;
+  const a=document.activeElement;if(last&&a&&a.tagName==='INPUT'&&a.type!=='checkbox'&&app.contains(a)&&view!=='join')return; /* never wipe what someone is typing */
+  const openDetails=!!app.querySelector('details[open]');
+  last=h;app.innerHTML=h;
+  if(openDetails){const d=app.querySelector('details');if(d)d.open=true}
+  app.querySelector('[data-focus]')?.focus();
+}
+
+/* ---------- Wi-Fi */
+const bars=n=>n>66?'Strong':n>33?'Good':'Weak';
+function wifiView(hot){
+  const rows=S.networks.map((n,i)=>{const bad=n.security==='enterprise'||n.security==='unsupported';
+    return `<li><button data-net="${i}" ${bad?'disabled':''}><span>${esc(n.ssid)}</span><span>${bad?'Not supported':n.known?'Saved':bars(n.signal)}</span></button></li>`}).join('');
+  return `${hot?steps(0):''}<h1>Choose your home Wi-Fi</h1><p class="dim">Pick the same Wi-Fi your phone uses at home.</p>${errBox(S.error)}
+  ${rows?`<ul class="nets">${rows}</ul>`:'<p>No networks found yet.</p>'}
+  <button class="b alt" data-net="other">My Wi-Fi isn\u2019t listed</button>${hot?'':'<button class="b alt" data-scan>Look again</button><button class="b alt" data-go="settings">Cancel</button>'}`;
+}
+function joinView(){
+  const open=pick&&(pick.security==='open'||pick.security==='owe'),known=pick?.known;
+  return `<h1>${pick?esc(pick.ssid):'Type your Wi-Fi details'}</h1><div id="fe"></div>
+  <form id="wf">${pick?'':'<label for="s">Wi-Fi name</label><input id="s" type="text" maxlength="32" autocapitalize="none" autocorrect="off" spellcheck="false" required data-focus>'}
+  ${open?'<p>This Wi-Fi has no password.</p>':`<label for="p">Wi-Fi password</label>${known?'<p class="dim small">The board remembers this one. Leave it empty to use the saved password.</p>':'<p class="dim small">It\u2019s often printed on the back of your router.</p>'}
+  <input id="p" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" ${pick&&!known?'required':''} ${pick?'data-focus':''}>
+  <label class="check"><input id="show" type="checkbox">Show password</label>`}
+  <button class="b">Connect</button></form><button class="b alt" data-go="wifi">Back</button>`;
+}
+function nextView(){
+  return `<h1>Connecting to ${esc(joining.ssid)}</h1><div class="spin"></div>
+  ${joining.hot?`<p>Your phone will now leave <b>${esc(S.hotspot)}</b>. That\u2019s normal.</p>
+  <ol class="next"><li>Check your phone is back on <b>${esc(joining.ssid)}</b>.</li><li>Open your web browser and go to<br><span class="addr">http://${esc(S.host)}</span><br>or scan code 2 on your card.</li></ol>
+  <p class="dim small">If <b>${esc(S.hotspot)}</b> shows up in your Wi-Fi list again, the password was probably wrong. Join it and have another go.</p>
+  <a class="b" href="http://${esc(S.host)}/">Continue</a>`:'<p>This takes up to a minute.</p>'}`;
+}
+
+/* ---------- guided setup */
+const NAMES=['Wi-Fi','Account','Cameras','Calibrate'];
+const steps=n=>`<ol class="done" aria-label="Step ${n+1} of 4">${NAMES.map((t,i)=>`<li class="${i<n?'ok':i===n?'on':''}" ${i===n?'aria-current="step"':''}>${t}</li>`).join('')}</ol>`;
+function homeView(){
+  const d=S.darts||{},c=S.cams;
+  if(S.mode==='connecting')return wait('Connecting to '+esc(S.target));
+  if(S.internet===false&&S.links.length&&!d.board)return `${steps(0)}<h1>No internet yet</h1><div class="spin"></div><p>The board is on your network, but it can\u2019t reach the internet. Check that your router is online.</p><button class="b alt" data-go="wifi">Change Wi-Fi</button>`;
+  if(!d.running)return wait('Starting up','This can take 2 minutes after the power goes on.');
+  if(d.busy)return `<h1>${esc(d.busy)}</h1><div class="spin"></div><p class="dim">This can take a minute or two.</p>`;
+  if(!d.signed_in){
+    if(!d.login.active&&Date.now()-signAsked>9000){signAsked=Date.now();post('/api/signin').catch(()=>{})}
+    if(!d.login.url)return steps(1)+wait('Getting your sign-in ready')+errBox(d.login.error);
+    return `${steps(1)}<h1>Sign in to Autodarts</h1><p>This links the board to your free Autodarts account. No account yet? You can make one on the next page.</p>
+    <a class="b" href="${esc(d.login.url)}" target="_blank" rel="noopener">Sign in or create account</a>
+    <p>If it asks for a code, use<br><span class="code">${esc(d.login.code)}</span></p><p class="dim">When you\u2019re done, come back to this page. It moves on by itself.</p>`}
+  if(!d.board){
+    if(!d.claimable)return steps(1)+wait('Checking your account');
+    if(!d.claimable.length&&d.can_create&&!d.error)return steps(1)+wait('Creating your board');
+    return `${steps(1)}<h1>Is this a new board?</h1>${errBox(d.error)}
+    ${d.can_create?'<p>Your account already has a board. If this is a new setup, choose new.</p><button class="b" data-new>Yes, it\u2019s new</button>':d.hint?`<p>${esc(d.hint)}</p>`:''}
+    ${d.claimable.length?'<h2>Or replace one you already have</h2><p class="dim small">It stops working on the old computer.</p>':''}${d.claimable.map((x,i)=>`<button class="b alt" data-claim="${i}">${esc(x.name)}</button>`).join('')}`}
+  if(c&&c.plugged>=3&&c.count<3&&!S.note)return steps(2)+wait('Setting up your cameras','This takes about a minute.');
+  if(!c||c.count<3)return `${steps(2)}<h1>${c&&c.plugged?c.plugged>2?'Check your cameras':`Only ${c.plugged} camera${c.plugged>1?'s':''} found`:'No cameras found'}</h1><p>You should have 3, or 4 with an X range kit. Push each camera cable firmly into the board.</p>${S.note?`<p>${esc(S.note)}</p>`:''}<div class="spin"></div><p class="dim">This page moves on by itself when they\u2019re found.</p><button class="b alt" data-post="/api/cameras">Check again</button>`;
+  if(S.note&&!d.calibrated)return `${steps(2)}<h1>Check your cameras</h1>${errBox(S.note)}<button class="b" data-post="/api/cameras">Check again</button><a class="b alt" target="_blank" href="http://${esc(location.hostname)}:3180/?page=cameras">See the camera pictures</a>`;
+  if(!d.calibrated||view==='calibrate')return `${steps(3)}<h1>Line up the cameras</h1>${errBox(d.error)}<p>${c.count} cameras found.${c.count===3?' (X range kits have 4, so check the cables if that\u2019s yours.)':''} Before you start:</p><ol class="next"><li>Take every dart out of the board.</li><li>Turn the light ring on.</li><li>Stand clear.</li></ol><button class="b" data-cal>Calibrate</button>${view==='calibrate'?'<button class="b alt" data-go="home">Cancel</button>':''}`;
+  return `<h1>Ready to play</h1><p>${d.board_name?`<b>${esc(d.board_name)}</b> is connected to`:'Connected to'} <b>${esc(d.user)}</b>\u2019s account with ${c.count} cameras.</p>${errBox(c.gone?'A camera has come unplugged. Push its cable back in.':d.error)}
+  ${S.facts?.power_low?'<p class="err">The power supply is too weak. Use the one that came with your kit.</p>':''}
+  <a class="b" href="${esc(S.play)}" target="_blank" rel="noopener">Play</a><button class="b alt" data-go="calibrate">Calibrate again</button>
+  <p class="dim small">Tip: play on your phone, tablet, laptop or a TV with a web browser. Sign in there with the same account. Bookmark this page to find it again.</p>`;
+}
+
+/* ---------- settings */
+function settingsView(){
+  const f=S.facts||{},c=S.cams,u=f.update||{},j=f.job||{},w=S.links.find(x=>x.type==='wifi'),e=S.links.find(x=>x.type==='ethernet');
+  return `<h1>Settings</h1>${j.name?`<div class="note"><p><b>${esc(j.name)}</b></p>${j.running?`<p>${esc(j.step)}</p><p class="dim small">${esc(j.last)}</p><div class="spin" style="margin:0"></div>`:`<p>${esc(j.result)}</p>${j.restart?'<button class="b sm" data-do="restart">Restart now</button>':''}<button class="b alt sm" data-do="job-clear">OK</button>`}</div>`:''}
+  <ul class="set"><li><h2>Wi-Fi</h2><p>${e?'Connected with a network cable.':w?`Connected to <b>${esc(w.name)}</b>.`:'Not connected.'}</p><button class="b alt sm" data-wifi>Change Wi-Fi</button></li>
+  <li><h2>Cameras</h2><p>${c?`${c.count} found${c.size?.[0]?`, ${c.size[0]} \u00d7 ${c.size[1]}`:''}.`:'Autodarts is starting.'} ${esc(S.note)}</p><button class="b alt sm" data-post="/api/cameras">Check cameras</button><a class="b alt sm" target="_blank" href="http://${esc(location.hostname)}:3180/?page=cameras">Camera pictures</a></li>
+  ${f.can_update?`<li><h2>Board update</h2><p>Version ${esc(S.version)}. ${u.installing?'Updating now.':u.available?`Version ${esc(u.latest)} is ready. ${esc(u.notes)}`:'You\u2019re up to date.'} ${esc(u.message)}</p>${u.available&&!u.installing?'<button class="b sm" data-do="update-install">Update</button>':'<button class="b alt sm" data-do="update-check">Check now</button>'}</li>`:''}
+  <li><h2>Autodarts</h2><p>Version ${esc(f.autodarts||'unknown')}. Automatic updates are ${f.auto?'on':'off'}.</p><button class="b alt sm" data-do="autodarts-update" ${j.running?'disabled':''}>Update now</button><button class="b alt sm" data-do="auto" data-on="${f.auto?'':'1'}">Turn ${f.auto?'off':'on'} automatic updates</button></li>
+  <li><h2>Something not working?</h2><p>Try a restart first. If that doesn\u2019t help, download the report and send it to us. It has no passwords in it.</p><button class="b alt sm" data-do="restart">Restart</button><a class="b alt sm" href="/report">Download report</a><a class="b alt sm" target="_blank" rel="noopener" href="${esc(S.help)}">Get help</a></li>
+  <li><h2>Turn off</h2><p>Before you unplug it for a while.</p><button class="b alt sm" data-do="off">Turn off</button></li></ul>
+  <details><summary>More</summary>
+  <p class="small">Unit ${esc(S.id)} \u00b7 ${esc(S.links[0]?.ip||'')} \u00b7 ${esc(f.model)}<br>${f.temp}\u00b0C \u00b7 memory ${f.mem}% used \u00b7 ${f.disk_free} GB free \u00b7 ${esc(f.tz)}</p>
+  ${(f.saved||[]).length?`<h2>Saved Wi-Fi</h2>${f.saved.map(s=>`<p>${esc(s.name.replace(/^Wi-Fi /,''))} ${s.active?'(in use)':`<button class="b alt sm" data-forget="${esc(s.uuid)}">Forget</button>`}</p>`).join('')}`:''}
+  <h2>System update</h2><p>Security fixes for the board itself.</p><button class="b alt sm" data-do="system-update" ${j.running?'disabled':''}>Update system</button><button class="b alt sm" data-do="autodarts-restart">Restart Autodarts</button>
+  <h2>Remote login (SSH)</h2>${f.ssh?'<p>On.</p><button class="b alt sm" data-do="ssh">Turn off</button>':'<p>Off. Only turn it on if we ask you to.</p><button class="b alt sm" data-do="ssh" data-on="1">Turn on</button>'}
+  <h2>Start over</h2><p>Clears the Wi-Fi, account and calibration. Use this if you sell the kit or give it away.</p><button class="b red sm" data-do="reset">Clear everything</button></details>`;
+}
+const ASK={restart:'Restart the board?',off:'Turn off the board? To start it again, unplug it and plug it back in.',reset:'Clear the Wi-Fi, Autodarts account and calibration from this board?','update-install':'Update now? Don\u2019t unplug the board while it updates.','system-update':'Update now? This can take 20 minutes. Don\u2019t unplug the board.'};
+
+/* ---------- update banner, on top of every page */
+const banner=document.getElementById('banner');let updating=0,bannerWas='';
+const later={get(){try{return JSON.parse(localStorage.getItem('dc-later'))||{}}catch{return {}}},set(v){try{localStorage.setItem('dc-later',JSON.stringify({v,at:Date.now()}))}catch{this.get=()=>({v,at:Date.now()})}}};
+function drawBanner(){
+  const u=S?.facts?.update||{},l=later.get(),quiet=!S||S.mode==='hotspot'||S.mode==='connecting'||['next','join','bye'].includes(view);
+  if(updating&&(Date.now()-updating>300000||u.phase==='failed'&&!u.installing&&Date.now()-updating>8000))updating=0;
+  let h='';
+  if(updating||u.installing)h='<div><p><b>Updating your board.</b> This takes about a minute. Please don\u2019t unplug it.</p></div>';
+  else if(!quiet&&u.available&&!S.darts?.busy&&!(l.v===u.latest&&Date.now()-l.at<86400000))h=`<div><p><b>${u.phase==='failed'?'The update didn\u2019t work.':'An update is ready.'}</b> ${esc(u.phase==='failed'?u.message:u.notes)}</p><button class="b sm" id="upgo">${u.phase==='failed'?'Try again':'Update now'}</button><button class="b alt sm" id="uplater">Later</button></div>`;
+  if(h!==bannerWas){bannerWas=h;banner.innerHTML=h}
+}
+banner.onclick=async e=>{
+  if(e.target.id==='uplater'){later.set(S.facts.update.latest);drawBanner()}
+  if(e.target.id==='upgo'){e.target.disabled=true;startUpdate()}
+};
+async function startUpdate(){updating=Date.now();drawBanner();if(!await send('/api/do',{what:'update-install'}))updating=0;drawBanner()}
+
+menu.onclick=()=>go(view==='settings'?'home':'settings');
+app.addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b||b.type==='submit'&&b.form)return;const d=b.dataset;
+  if(d.go)return go(d.go);
+  if('wifi' in d){go('wifi');if(!S.networks.length)scan();return}
+  if('scan' in d){b.disabled=true;b.textContent='Looking\u2026';return scan()}
+  if(d.net){pick=d.net==='other'?null:S.networks[+d.net];return go('join')}
+  if('new' in d){b.disabled=true;return send('/api/board',{})}
+  if(d.claim){const x=S.darts.claimable[+d.claim];if(confirm(`Use \u201c${x.name}\u201d on this board? It stops working on the old computer.`)){b.disabled=true;send('/api/board',{id:x.id})}return}
+  if('cal' in d){b.disabled=true;if(await send('/api/calibrate'))go('home');return}
+  if(d.post){b.disabled=true;await send(d.post);if(d.post==='/api/cameras')go('home');return}
+  if(d.forget){if(confirm('Forget this Wi-Fi?'))send('/api/do',{what:'forget',uuid:d.forget});return}
+  if(d.do){if(ASK[d.do]&&!confirm(ASK[d.do]))return;
+    if(d.do==='update-install')return startUpdate();
+    const ok=await send('/api/do',{what:d.do,on:!!d.on});
+    if(ok&&['restart','off','reset'].includes(d.do)){view='bye';note=d.do;last='';render()}}
+});
+app.addEventListener('change',e=>{if(e.target.id==='show')document.getElementById('p').type=e.target.checked?'text':'password'});
+app.addEventListener('submit',async e=>{e.preventDefault();
+  const ssid=pick?pick.ssid:document.getElementById('s').value,password=document.getElementById('p')?.value||'',btn=e.target.querySelector('button.b');btn.disabled=true;
+  try{const r=await post('/api/connect',{ssid,password}),j=await r.json();
+    if(!r.ok){btn.disabled=false;document.getElementById('fe').innerHTML=errBox(j.error);return}
+    joining={ssid,hot:S.mode==='hotspot',seen:false};S.error=null;go('next')}
+  catch{btn.disabled=false;document.getElementById('fe').innerHTML=errBox('The board didn\u2019t answer. Try again.')}
+});
+async function scan(){try{S.networks=(await(await post('/api/scan')).json()).networks||[]}catch{}last='';render()}
+
+/* ---------- keeps the page current, and finds the board again after it changes network */
+let timer=0;
+const get=(u,ms)=>fetch(u,{cache:'no-store',signal:AbortSignal.timeout?.(ms)}).then(r=>r.json());
+async function poll(now){
+  clearTimeout(timer);
+  if(!document.hidden||now){
+    try{const n=await get('/api/state',9000);
+      if(!S||S.clock===undefined){post('/api/clock',{now:Date.now(),tz:Intl.DateTimeFormat().resolvedOptions().timeZone}).catch(()=>{})}
+      n.clock=1;fails=0;
+      if(S&&n.version!==S.version){try{sessionStorage.setItem('dc-new',n.version)}catch{}return location.reload()}   /* the board was updated: get its new page */
+      S=n;
+      if(view==='next'){if(n.mode==='connecting')joining.seen=true;else if(n.error)view='wifi';else if(joining.seen&&n.mode==='online')view='home'}
+      if(view==='bye'&&note==='restart'&&joining===null&&Date.now()-byeAt>40000)view='home';
+      render();drawBanner();
+    }catch{fails++;drawBanner();if(!S||!updating&&fails>3&&view==='home')app.innerHTML=wait('Looking for your board','Check that it\u2019s plugged in and your phone is on the same Wi-Fi.'),last=''}
+    if(view==='next'&&joining.hot&&S)try{const h=await get(`http://${S.host}/api/hello`,3000);if(h.dartcraft===S.id&&h.mode==='online')location.href=`http://${S.host}/`}catch{}
+  }
+  timer=setTimeout(poll,view==='next'?2000:3000);
+}
+let byeAt=0;new MutationObserver(()=>{if(view==='bye'&&!byeAt)byeAt=Date.now();if(view!=='bye')byeAt=0}).observe(app,{childList:true});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll(true)});
+try{const v=sessionStorage.getItem('dc-new');if(v){sessionStorage.removeItem('dc-new');say('Updated to version '+v+'.')}}catch{}
+poll(true);
+</script></body></html>

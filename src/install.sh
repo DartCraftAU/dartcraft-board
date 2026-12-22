@@ -1,0 +1,23 @@
+#!/bin/bash
+# Puts this version's system pieces in place. Run by setup.sh and by every update. Safe to repeat.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+chmod 755 board.py install.sh system/three-times system/autodarts-update system/firstboot system/dartcraft-update system/dartcraft-image
+for f in system/*.service system/*.timer; do
+  install -m 644 "$f" "/etc/systemd/system/$(basename "$f")"
+done
+ln -sfn /opt/dartcraft/current/system/dartcraft-image /usr/local/sbin/dartcraft-image
+
+# While on the hotspot every address leads to the setup page, so phones open it by themselves
+install -d /etc/NetworkManager/dnsmasq-shared.d
+echo "address=/#/192.168.4.1" >/etc/NetworkManager/dnsmasq-shared.d/dartcraft.conf
+
+# Logs stay in memory: less wear on the SD card
+install -d /etc/systemd/journald.conf.d /etc/systemd/system.conf.d
+printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=24M\n' >/etc/systemd/journald.conf.d/dartcraft.conf
+# If the whole board ever freezes, the chip restarts it
+printf '[Manager]\nRuntimeWatchdogSec=14\n' >/etc/systemd/system.conf.d/dartcraft.conf
+
+python3 -m compileall -q . || true
+systemctl daemon-reload || true
+systemctl enable dartcraft-board.service dartcraft-three-times.service dartcraft-firstboot.service dartcraft-update-check.timer

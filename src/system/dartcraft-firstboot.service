@@ -1,0 +1,13 @@
+[Unit]
+Description=DartCraft: first start from a fresh SD card
+ConditionPathExists=/etc/dartcraft/first-boot
+DefaultDependencies=no
+After=local-fs.target systemd-remount-fs.service
+Before=dartcraft-board.service ssh.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/dartcraft/current/system/firstboot
+
+[Install]
+WantedBy=multi-user.target

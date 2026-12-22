@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""DartCraft board software: the setup hotspot, the phone pages and the settings.
+
+Uses only Python's standard library. Runs as root from dartcraft-board.service.
+Hotspot page: http://192.168.4.1    On the home network: http://dartcraft.local
+"""
+import json, os, re, socket, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import care, darts, network
+from common import CFG, HERE, STATE, log, nap, read, unit_id
+
+PORT = int(os.environ.get("DC_PORT", "80"))
+WWW = os.path.join(HERE, "www")
+VERSION = read(os.path.join(HERE, "VERSION")).strip()
+FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/figtree.woff2": ("figtree.woff2", "font/woff2")}
+
+
+class Board:
+    def __init__(self):
+        self.net = network.Network()
+        self.darts = darts.Darts()
+        self.care = care.Care(self.net)
+        self.darts.restart = lambda: care.autodarts_service("restart")
+        self.id = unit_id()
+        self.internet = None
+        self.last_view = 0.0
+        self.lock = threading.Lock()
+        self.cache, self.cache_at = {}, 0.0
+
+    def state(self):
+        """Everything the page shows. Shared between phones, so small boards aren't kept busy."""
+        self.last_view = time.monotonic()
+        with self.lock:
+            if self.cache and time.monotonic() - self.cache_at < 2:
+                return self.cache
+            n = self.net
+            nets = [{"type": d["type"], "ip": network.ip_of(d["dev"]), "name": re.sub(r"^Wi-Fi ", "", d["con"])} for d in network.links()]
+            s = {"id": self.id, "version": VERSION, "host": CFG["hostname"] + ".local", "hotspot": CFG["hotspot"],
+                 "play": CFG["play_url"], "help": CFG["help_url"], "mode": n.mode, "links": nets, "networks": n.networks,
+                 "error": n.error, "target": n.target, "internet": self.internet, "note": self.darts.cam_note}
+            if n.mode != "hotspot":
+                s["darts"] = self.darts.state()
+                c = self.darts.cameras() if s["darts"]["running"] else None
+                s["cams"] = c and {"count": len(c["ids"]), "plugged": len(c["real"]), "gone": c["gone"], "size": c["size"], "live": c["live"], "fps": c["fps"]}
+                s["facts"] = self.care.facts()
+            self.cache, self.cache_at = s, time.monotonic()
+            return s
+
+    def fresh(self):
+        self.cache_at = 0.0
+
+    def watch_internet(self):
+        while True:
+            ok = False
+            if self.net.mode == "online":
+                for host in ("play.autodarts.com", "connectivitycheck.gstatic.com"):
+                    try:
+                        socket.create_connection((host, 443), timeout=5).close()
+                        ok = True
+                        break
+                    except OSError:
+                        pass
+            self.internet = ok if self.net.mode == "online" else None
+            nap(20 if ok else 6)
+
+
+def tell_systemd(net):
+    """If the network loop ever hangs, stop saying we are fine: systemd then restarts us."""
+    path = os.environ.get("NOTIFY_SOCKET")
+    if not path:
+        return
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    s.connect("\0" + path[1:] if path[0] == "@" else path)
+    while True:
+        if time.monotonic() - net.tick < 420:
+            s.send(b"WATCHDOG=1")
+        time.sleep(30)
+
+
+def check_wifi(body):
+    ssid, pw = body.get("ssid"), body.get("password") or ""
+    if not isinstance(ssid, str) or not isinstance(pw, str) or not 1 <= len(ssid.encode()) <= 32:
+        return None, "Please choose your Wi-Fi network."
+    if pw and not (8 <= len(pw) <= 63 or re.fullmatch(r"[0-9a-fA-F]{64}", pw)):
+        return None, "Wi-Fi passwords have at least 8 characters. Please check it."
+    return {"ssid": ssid, "password": pw}, None
+
+
+class Handler(BaseHTTPRequestHandler):
+    board = None
+    timeout = 20
+
+    def log_message(self, *a):
+        pass
+
+    def send(self, code, body=b"", ctype="application/json", **headers):
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode()
+        self.send_response(code)
+        for k, v in {"Content-Type": ctype, "Content-Length": str(len(body)), "Cache-Control": "no-store",
+                     "X-Frame-Options": "DENY", **headers}.items():
+            self.send_header(k.replace("_", "-"), v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def ours(self):
+        host = re.sub(r":\d+$", "", (self.headers.get("Host") or "").lower())
+        me = CFG["hostname"]
+        return (host == self.connection.getsockname()[0] or host in ("localhost", me)
+                or bool(re.fullmatch(re.escape(me) + r"(-\d+)?\.local", host)))   # -2 when there are two boards
+
+    def file(self, name, ctype, **headers):
+        try:
+            with open(os.path.join(WWW, name), "rb") as f:
+                self.send(200, f.read(), ctype, **headers)
+        except OSError:
+            self.send(404)
+
+    def do_GET(self):
+        path, b = self.path.split("?")[0], self.board
+        if path == "/api/hello" and self.ours():
+            # The hotspot page asks this across networks, to see that the board has arrived
+            return self.send(200, {"dartcraft": b.id, "mode": b.net.mode, "version": VERSION}, Access_Control_Allow_Origin="*")
+        if self.ours():
+            if path in FILES:
+                b.net.last_use = time.monotonic()
+                return self.file(*FILES[path])
+            if path == "/api/state":
+                return self.send(200, b.state())
+            if path == "/report" and b.net.mode != "hotspot":
+                return self.send(200, b.care.report().encode(), "text/plain; charset=utf-8",
+                                 Content_Disposition=f'attachment; filename="dartcraft-{b.id}-report.txt"')
+        if b.net.mode == "hotspot":     # a phone looking for the internet: opens the setup page by itself
+            return self.send(302, b"", "text/plain", Location=f"http://{network.AP_IP}/")
+        self.send(404)
+
+    def do_POST(self):
+        # Browsers only send this header from our own page, so other websites can't press the buttons
+        if not self.ours() or self.headers.get("X-DartCraft") != "1":
+            return self.send(403, {"error": "Not allowed"})
+        try:
+            body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096)) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            return self.send(400, {"error": "Bad request"})
+        b, path = self.board, self.path.split("?")[0]
+        b.net.last_use = time.monotonic()
+        b.fresh()
+        if path == "/api/touch":
+            return self.send(200, {})
+        if path == "/api/clock":
+            b.care.phone_clock(body.get("now"), body.get("tz"))
+            return self.send(200, {})
+        if path == "/api/connect":
+            req, err = check_wifi(body)
+            if err:
+                return self.send(400, {"error": err})
+            if b.net.mode == "connecting" or b.net.request:
+                return self.send(409, {"error": "Already connecting. Please wait a moment."})
+            b.net.error, b.net.request = None, req
+            return self.send(200, {})
+        if b.net.mode == "hotspot":     # a stranger on the hotspot can set up Wi-Fi and nothing else
+            return self.send(403, {"error": "Connect to Wi-Fi first."})
+        if path == "/api/scan":
+            dev = network.wifi_dev()
+            if dev and b.net.mode != "connecting":
+                b.net.scan(dev, tries=2)
+            return self.send(200, {"networks": b.net.networks, "wifi": bool(dev)})
+        d = b.darts
+        if path == "/api/signin":
+            d.sign_in()
+            b.fresh()
+            return self.send(200, d.state())
+        jobs = {"/api/board": lambda: d.use_board(str(body.get("id") or "") or None, str(body.get("name") or "")),
+                "/api/cameras": d.check_cameras, "/api/calibrate": d.calibrate}
+        if path in jobs:
+            if d.busy:
+                return self.send(409, {"error": "One moment, still busy."})
+            threading.Thread(target=jobs[path], daemon=True).start()
+            time.sleep(0.4)
+            b.fresh()
+            return self.send(200, {})
+        if path == "/api/do":
+            ok, msg = b.care.act(str(body.get("what") or ""), body)
+            b.fresh()
+            return self.send(200 if ok else 400, {"message": msg} if ok else {"error": msg or "That did not work."})
+        self.send(404)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], OSError):      # phones hanging up mid-page is normal
+            super().handle_error(request, client_address)
+
+
+def main():
+    b = Handler.board = Board()
+    os.makedirs(STATE, exist_ok=True)
+    server = Server(("0.0.0.0", PORT), Handler)
+    for work in (b.net.loop, b.watch_internet, b.darts.loop,
+                 lambda: care.light(b.net), care.tidy_card, lambda: tell_systemd(b.net)):
+        threading.Thread(target=work, daemon=True).start()
+    log("DartCraft board", b.id, "software", VERSION)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

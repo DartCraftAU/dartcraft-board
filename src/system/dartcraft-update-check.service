@@ -1,0 +1,7 @@
+[Unit]
+Description=Look for newer DartCraft board software
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/dartcraft/current/system/dartcraft-update check
