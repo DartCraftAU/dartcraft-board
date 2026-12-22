@@ -5,6 +5,9 @@
 # out of the image, and it is checked for them before it is finished. Needs about 8 GB free.
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "Run: sudo dartcraft-image"; exit 1; }
+START=$(date +%s)
+BETA_OK=no; NO_UPDATES_OK=no
+for a in "$@"; do case "$a" in --beta) BETA_OK=yes ;; --no-updates) NO_UPDATES_OK=yes ;; *) echo "Unknown option: $a"; exit 1 ;; esac; done
 say() { printf '\n== %s\n' "$*"; }
 die() { echo "STOPPED: $*" >&2; exit 1; }
 
@@ -25,13 +28,22 @@ else
 fi
 AD_USER=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("user","autodarts"))' "${SRC%/}/etc/dartcraft/board.json")
 H=home/$AD_USER
+VERSION=$(cat "${SRC%/}/opt/dartcraft/current/VERSION")
+case "$VERSION" in *-beta*) [ $BETA_OK = yes ] || die "this board is on $VERSION. Turn off beta versions in Settings first, so customers don't start on a beta (or add --beta for a test image)" ;; esac
+# Where boards from this image look for updates: the customer address, or this board's own if that is a public one
+UPDATES=$(python3 -c 'import json,sys
+c=json.load(open(sys.argv[1])); own=c.get("update_url") or ""
+print(c.get("customer_update_url") or (own if own.startswith("https://") else ""))' "${SRC%/}/etc/dartcraft/board.json")
+[ -n "$UPDATES" ] || [ $NO_UPDATES_OK = yes ] || die "no public update address is set, so boards from this image could never update. Set customer_update_url in /etc/dartcraft/board.json"
+echo "Version $VERSION, updates from ${UPDATES:-nowhere}"
 TABLE=$(sfdisk -d "$DISK")
 OLD_ID=$(sed -n 's/^label-id: 0x//p' <<<"$TABLE")
 [ "$(grep -c 'start=' <<<"$TABLE")" -eq 2 ] || die "expected exactly two partitions on the card"
 field() { grep 'start=' <<<"$TABLE" | sed -n "$1p" | sed -nE "s/.*$2= *([0-9a-fA-F]+).*/\1/p"; }
 P1=$(field 1 start); P1LEN=$(field 1 size); P2=$(field 2 start); P1TYPE=$(field 1 type)
 
-NAME="dartcraft-board-$(cat "${SRC%/}/opt/dartcraft/current/VERSION")-$(date +%Y%m%d)"
+MODEL=$(tr -d '\0' <"${DC_MODEL:-/proc/device-tree/model}" 2>/dev/null | sed -E 's/ Rev.*//; s/[^A-Za-z0-9]+/-/g' | tr 'A-Z' 'a-z' || true)
+NAME="dartcraft-${MODEL:-board}-$VERSION-$(date +%Y%m%d)"
 W=$OUT/work; R=$W/root; B=$W/boot
 rm -rf "$W"; mkdir -p "$R" "$B"
 AD_UID=$(id -u "$AD_USER" 2>/dev/null || echo 0)
@@ -83,10 +95,11 @@ rm -f "$B/user-data" "$B/network-config" "$B/meta-data" "$B/wpa_supplicant.conf"
 sed -i -E "s/^root:[^:]*:/root:!:/" "$R/etc/shadow"
 rm -f "$R"/etc/systemd/system/multi-user.target.wants/ssh.service "$R"/etc/systemd/system/sockets.target.wants/ssh.socket "$R"/etc/systemd/system/sshd.service
 rm -f "$R"/etc/sudoers.d/010_pi-nopasswd "$R"/etc/sudoers.d/90-cloud-init-users
-python3 - "$R/etc/dartcraft/board.json" <<'PY'
+python3 - "$R/etc/dartcraft/board.json" "$UPDATES" <<'PY'
 import json, sys
 c = json.load(open(sys.argv[1]))
-c["update_url"] = c.pop("customer_update_url", "")      # customers never look at the workshop server
+c.pop("customer_update_url", None)
+c["update_url"] = sys.argv[2]
 json.dump(c, open(sys.argv[1], "w"), indent=1)
 PY
 
@@ -103,7 +116,7 @@ grep -qE '^WIFI_PASSWD=.?[^'"'"'"[:space:]]' "$B/system.cfg" 2>/dev/null && bad+
 SECRETS=$(mktemp); chmod 600 "$SECRETS"
 {
   grep -rhoP '^\s*(psk|password)\s*[=:]\s*"?\K[^"]{8,}' "${SRC%/}/etc/NetworkManager/system-connections" "${SRC%/}/etc/netplan" 2>/dev/null || true
-  grep -rhoE '[A-Za-z0-9._~+/=-]{24,}' "${SRC%/}/$H/.config/autodarts" 2>/dev/null | grep -vE '^(https?:|/)|autodarts' || true
+  grep -rhoE '[A-Za-z0-9._~+/=-]{24,}' "${SRC%/}/$H/.config/autodarts" 2>/dev/null | grep -E '[A-Za-z]' | grep -E '[0-9]' | grep -vE '^/|autodarts|^platform-' || true
 } | awk 'length($0)>=8' | sort -u >"$SECRETS"
 if [ -s "$SECRETS" ]; then
   hits=$(grep -rIlF -f "$SECRETS" "$R" "$B" 2>/dev/null | head -5 || true)
@@ -124,8 +137,8 @@ printf 'label: dos\nlabel-id: 0x%s\nunit: sectors\n\nstart=%s, size=%s, type=%s,
   "$NEW_ID" "$P1" "$P1LEN" "$P1TYPE" "$P2" $((P2MB * 2048)) | sfdisk -q --no-reread --no-tell-kernel --wipe never "$IMG"
 truncate -s $((P1LEN * 512)) "$W/p1"
 mkfs.vfat -F 32 -i "$NEW_BOOT" -n BOOT "$W/p1" >/dev/null
-(cd "$B" && find . -mindepth 1 -maxdepth 1 -print0 | xargs -0 -r mcopy -s -p -m -i "$W/p1" -t ::) 2>/dev/null ||
-  (cd "$B" && mcopy -s -m -i "$W/p1" ./* ::)
+(cd "$B" && mcopy -s -m -i "$W/p1" ./* ::) || die "could not copy the start-up files"
+[ "$(mdir -/ -b -i "$W/p1" :: | grep -vc '/$')" -eq "$(find "$B" -type f | wc -l)" ] || die "some start-up files are missing"
 mkfs.ext4 -q -F -L rootfs -U "$NEW_ROOT" -O ^metadata_csum_seed,^orphan_file -d "$R" "$W/p2" "${P2MB}M" 2>/dev/null ||
   mkfs.ext4 -q -F -L rootfs -U "$NEW_ROOT" -d "$R" "$W/p2" "${P2MB}M"
 e2fsck -fn "$W/p2" >/dev/null || die "the new file system has errors"
@@ -137,5 +150,8 @@ say "Packing (about 20 to 40 minutes on a small board)"
 xz -T0 -3 --memlimit-compress=40% "$IMG"
 (cd "$OUT" && sha256sum "$NAME.img.xz" >"$NAME.img.xz.sha256")
 chmod 755 "$OUT"; chmod 644 "$OUT"/*
-say "Done: $(du -h "$IMG.xz" | cut -f1)  $IMG.xz"
-echo "Copy it to your PC, then flash it with Raspberry Pi Imager (Use custom, and no to any customisation)."
+say "Done in $(( ($(date +%s) - START) / 60 )) minutes: $(basename "$IMG").xz, $(du -h "$IMG.xz" | cut -f1)"
+echo "Get it from your PC with (PowerShell):"
+echo "  scp ${AD_USER}@$(hostname).local:$IMG.xz \$env:USERPROFILE\\Downloads\\"
+echo "Flash it with Raspberry Pi Imager: Use custom, and no customisation."
+echo "It is for the same kind of board as this one: ${MODEL:-unknown}"
