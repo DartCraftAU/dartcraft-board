@@ -124,6 +124,9 @@ function touch(){if(Date.now()-touched>15000){touched=Date.now();post('/api/touc
 document.addEventListener('input',touch);document.addEventListener('click',touch);
 /* ---------- the pictures: renders of the real kit, loaded once at the start so they still show while the phone changes Wi-Fi */
 const seen=()=>S?.cams?S.cams.count+S.cams.gone:0,kitN=()=>seen()===4?4:S?.kit||3;
+/* the setup guide already asked which kit it is and passes the answer along: http://192.168.4.1/?kit=4 */
+let told=+(/[?&]kit=([34])\b/.exec(location.search)||[])[1]||0;const guided=!!told;
+function tellKit(){if(!told)return;if(S.kit===told||S.kit&&S.mode!=='hotspot'){told=0;try{history.replaceState(null,'','/')}catch{}return}S.kit=told;post('/api/kit',{cameras:told}).catch(()=>{})}
 const src=n=>`/${n}.webp?v=${encodeURIComponent(S?.version||'')}`,pics={};
 const pic=n=>{if(!pics[n]){const i=pics[n]=new Image();i.alt='';i.decoding='async';i.src=src(n)}return pics[n]};
 const at=(r,a)=>`${(r*Math.cos(a*Math.PI/180)).toFixed(1)} ${(r*Math.sin(a*Math.PI/180)).toFixed(1)}`;
@@ -169,7 +172,7 @@ const needKit=()=>S.kit==null&&(S.mode==='hotspot'?!inSettings():view==='home'&&
 function kitView(){
   scene='pick';
   const change=view==='kit'&&S.mode!=='hotspot',card=(n,t)=>`<button data-kit="${n}" ${S.kit?`aria-pressed="${S.kit===n}"`:''}><img src="${src(`kit${n}-on`)}" alt=""><b>${n} cameras</b><small>${t}</small></button>`;
-  return `${change?'':steps(0)}<h1>Which kit do you have?</h1><p class="dim" style="margin:0">Count the cameras around your light ring.</p><div class="kits">${card(3,'Standard kit')}${card(4,'X range kit')}</div>${change?'<button class="b alt" data-go="set-cameras">Cancel</button>':''}`;
+  return `<h1>${change?'Which kit do you have?':'How many cameras did you fit?'}</h1><p class="dim" style="margin:0">Your board uses this to check it can see them all.</p><div class="kits">${card(3,'Standard kit')}${card(4,'X range kit')}</div>${change?'<button class="b alt" data-go="set-cameras">Cancel</button>':''}`;
 }
 
 /* ---------- Wi-Fi */
@@ -180,7 +183,7 @@ function wifiView(hot){
     return `<li><button class="row" data-net="${i}" ${bad?'disabled':''}><span>${esc(n.ssid)}</span><span>${bad?'Not supported':(n.known?'Saved':'')+signal(n.signal)}</span></button></li>`}).join('');
   return `${hot?steps(1):''}<h1>Choose your home Wi-Fi</h1><p class="dim">Pick the one your phone uses at home.</p>${errBox(S.error)}
   ${rows?`<ul class="list">${rows}</ul>`:'<p>No networks found yet.</p>'}
-  <button class="b alt" data-net="other">My Wi-Fi isn\u2019t listed</button>${hot?'<button class="b alt" data-go="kit">Back</button>':'<button class="b alt" data-scan>Look again</button><button class="b alt" data-go="set-wifi">Cancel</button>'}`;
+  <button class="b alt" data-net="other">My Wi-Fi isn\u2019t listed</button>${hot?guided?'':'<button class="b alt" data-go="kit">Back</button>':'<button class="b alt" data-scan>Look again</button><button class="b alt" data-go="set-wifi">Cancel</button>'}`;
 }
 function joinView(){
   scene='wifi';
@@ -218,8 +221,8 @@ async function seek(){          /* is the board on the home Wi-Fi yet? */
 setInterval(()=>{if(view==='next'&&S&&!document.hidden){if(joining.gone)seek();render()}},1500);
 
 /* ---------- guided setup */
-const NAMES=['Kit','Wi-Fi','Account','Cameras','Calibrate'];
-const steps=n=>`<p class="steps"><span aria-hidden="true">${NAMES.map((t,i)=>`<i class="${i<n?'ok':i===n?'on':''}"></i>`).join('')}</span>Step ${n+1} of 5</p>`;
+const NAMES=['Wi-Fi','Account','Cameras','Calibrate'];
+const steps=n=>`<p class="steps"><span aria-hidden="true">${NAMES.map((t,i)=>`<i class="${i+1<n?'ok':i+1===n?'on':''}"></i>`).join('')}</span>Step ${n} of 4</p>`;
 const camPage=()=>`http://${esc(location.hostname)}:3180/?page=cameras`;
 /* Signing in happens on Autodarts' own page. Coming back, show straight away that we're on it: Autodarts itself needs a few seconds */
 let signing=null,signWin=null,signNote='';
@@ -410,7 +413,7 @@ async function poll(now){
       if(!S||S.clock===undefined){post('/api/clock',{now:Date.now(),tz:Intl.DateTimeFormat().resolvedOptions().timeZone}).catch(()=>{})}
       n.clock=1;fails=0;
       if(S&&n.version!==S.version){try{sessionStorage.setItem('dc-new',n.version)}catch{}return location.reload()}   /* the board was updated: get its new page */
-      S=n;
+      S=n;tellKit();
       if(!joining&&view==='home'&&n.mode==='hotspot'&&n.error&&n.target){pick=n.networks.find(x=>x.ssid===n.target)||null;if(pick){joining={ssid:n.target,pick,hot:true};view='join'}}   /* a fresh page after a wrong password */
       if(signing&&n.darts?.signed_in){keepSign(null);signNote='';const w=signWin;signWin=null;if(w)setTimeout(()=>{try{w.close()}catch{}},1200)}   /* brings this page back to the front where the phone allows it */
       if(view==='next'){if(n.mode==='connecting')joining.seen=true;else if(n.error){pick=joining.pick;view='join'}else if(joining.seen&&n.mode==='online')view='home'}
