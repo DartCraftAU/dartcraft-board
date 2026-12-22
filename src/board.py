@@ -9,12 +9,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import care, darts, network
-from common import CFG, HERE, STATE, log, nap, read, unit_id
+from common import CFG, HERE, STATE, log, nap, read, read_json, unit_id, write_json
 
 PORT = int(os.environ.get("DC_PORT", "80"))
 WWW = os.path.join(HERE, "www")
 VERSION = read(os.path.join(HERE, "VERSION")).strip()
-FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/figtree.woff2": ("figtree.woff2", "font/woff2")}
+FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/instrument-sans.woff2": ("instrument-sans.woff2", "font/woff2"),
+         **{f"/{n}.webp": (n + ".webp", "image/webp") for n in ("kit3-on", "kit3-off", "kit4-on", "kit4-off", "cable")}}
+KITFILE = os.path.join(STATE, "kit.json")       # which kit the customer said they have: 3 or 4 cameras
 
 
 class Board:
@@ -39,7 +41,8 @@ class Board:
             nets = [{"type": d["type"], "ip": network.ip_of(d["dev"]), "name": re.sub(r"^Wi-Fi ", "", d["con"])} for d in network.links()]
             s = {"id": self.id, "version": VERSION, "host": CFG["hostname"] + ".local", "hotspot": CFG["hotspot"],
                  "play": CFG["play_url"], "help": CFG["help_url"], "mode": n.mode, "links": nets, "networks": n.networks,
-                 "error": n.error, "target": n.target, "internet": self.internet, "note": self.darts.cam_note}
+                 "error": n.error, "target": n.target, "internet": self.internet, "note": self.darts.cam_note,
+                 "kit": read_json(KITFILE).get("cameras")}
             if n.mode != "hotspot":
                 s["darts"] = self.darts.state()
                 c = self.darts.cameras() if s["darts"]["running"] else None
@@ -105,8 +108,8 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps(body).encode()
         self.send_response(code)
         for k, v in {"Content-Type": ctype, "Content-Length": str(len(body)), "Cache-Control": "no-store",
-                     "X-Frame-Options": "DENY", **headers}.items():
-            self.send_header(k.replace("_", "-"), v)
+                     "X-Frame-Options": "DENY", **{k.replace("_", "-"): v for k, v in headers.items()}}.items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
@@ -131,7 +134,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.ours():
             if path in FILES:
                 b.net.last_use = time.monotonic()
-                return self.file(*FILES[path])
+                # The page asks for pictures with the version in the address, so phones can keep them
+                keep = {"Cache_Control": "max-age=31536000, immutable"} if "?v=" in self.path and path != "/" else {}
+                return self.file(*FILES[path], **keep)
             if path == "/api/state":
                 return self.send(200, b.state())
             if path == "/report" and b.net.mode != "hotspot":
@@ -167,7 +172,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(409, {"error": "Already connecting. Please wait a moment."})
             b.net.error, b.net.request = None, req
             return self.send(200, {})
-        if b.net.mode == "hotspot":     # a stranger on the hotspot can set up Wi-Fi and nothing else
+        if path == "/api/kit":
+            if body.get("cameras") not in (3, 4):
+                return self.send(400, {"error": "Please choose your kit."})
+            write_json(KITFILE, {"cameras": int(body["cameras"])})
+            b.fresh()
+            return self.send(200, {})
+        if b.net.mode == "hotspot":     # a stranger on the hotspot can choose the kit, set up Wi-Fi and nothing else
             return self.send(403, {"error": "Connect to Wi-Fi first."})
         if path == "/api/scan":
             dev = network.wifi_dev()
