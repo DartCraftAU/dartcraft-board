@@ -3,17 +3,15 @@
 #
 # For a Raspberry Pi 3B, 3B+, 4 or 5 (Raspberry Pi OS Lite, 64-bit) or a BTT Pi (its Debian "minimal" image).
 # On the board, with a network cable plugged in:
-#   curl -fsSL http://10.0.5.192/autodarts/board/setup.sh | sudo bash
-# Run it again any time to install a newer version you've put on the server.
-#
-# This does not use or change setup.sh, setup-v2.sh or setup-v3.sh for the Dell PCs.
+#   curl -fsSL https://raw.githubusercontent.com/DartCraftAU/dartcraft-board/main/setup.sh | sudo bash
+# It installs the latest version released to everyone. Safe to run again.
 
 main() {
 set -uo pipefail
 
 # ---- things you may want to change -----------------------------------------------------------
-SERVER="${DC_SERVER:-http://10.0.5.192/autodarts/board}"   # where this folder is
-CUSTOMER_UPDATE_URL="https://updates.dartcraft.com.au"   # forwards to GitHub, see the DartCraft hosting
+SERVER="${DC_SERVER:-https://github.com/DartCraftAU/dartcraft-board/releases/latest/download}"   # where the software comes from
+UPDATE_URL="https://updates.dartcraft.com.au"   # where boards look for updates. It forwards to the address above
 HOTSPOT="DartCraft-Setup"         # the same on every board, so one printed card fits all
 HOTSPOT_PASSWORD="darts1234"
 HOSTNAME_="dartcraft"             # http://dartcraft.local
@@ -36,6 +34,14 @@ APT=(apt-get -y -q -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef
 step "1 of 6  Updating the system (the slowest part)"
 timedatectl set-timezone "$TIMEZONE" || true
 "${APT[@]}" update || problem "could not get the package list"
+# BTT boards only: keep BTT's own kernel and boot loader. A system update could swap them for ones that don't
+# start on this board. New ones come with a new card image instead. A Raspberry Pi skips this.
+if [ -f /boot/armbianEnv.txt ]; then
+  KERNEL=$(dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' 'linux-image-*' 'linux-dtb-*' 'linux-u-boot-*' 'armbian-bsp-*' 2>/dev/null |
+    awk '$1 ~ /^.i/ {print $2}')
+  # shellcheck disable=SC2086
+  if [ -n "$KERNEL" ] && apt-mark hold $KERNEL; then echo "  kernel locked"; else problem "could not lock the BTT kernel"; fi
+fi
 "${APT[@]}" upgrade || problem "system update failed"
 "${APT[@]}" install network-manager dnsmasq-base avahi-daemon nftables iw rfkill wireless-regdb python3 curl ca-certificates \
   usbutils rsync dosfstools mtools xz-utils fdisk cloud-guest-utils e2fsprogs openssh-server || problem "packages failed to install"
@@ -81,10 +87,10 @@ else
 fi
 
 step "5 of 6  Installing the DartCraft software"
-python3 - "$SERVER" "$CUSTOMER_UPDATE_URL" "$HOTSPOT" "$HOTSPOT_PASSWORD" "$HOSTNAME_" "$AD_USER" <<'PY'
+python3 - "$UPDATE_URL" "$HOTSPOT" "$HOTSPOT_PASSWORD" "$HOSTNAME_" "$AD_USER" <<'PY'
 import json, sys
 a = sys.argv[1:]
-keys = ("update_url", "customer_update_url", "hotspot", "hotspot_password", "hostname", "user")
+keys = ("update_url", "hotspot", "hotspot_password", "hostname", "user")
 json.dump(dict(zip(keys, a)), open("/etc/dartcraft/board.json", "w"), indent=1)
 PY
 chmod 600 /etc/dartcraft/board.json
