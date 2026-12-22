@@ -1,0 +1,34 @@
+# Publishes an update for every DartCraft board.
+# On GitHub: Actions > Publish an update > Run workflow, then type the version and what changed.
+name: Publish an update
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "New version, higher than the last one (for example 1.0.3)"
+        required: true
+      notes:
+        description: "What changed, in a few words customers understand"
+        required: true
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check, pack and publish
+        env:
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          last=$(gh release view --json tagName --jq .tagName 2>/dev/null | sed 's/^v//' || true)
+          if [ -n "$last" ] && [ "$(printf '%s\n' "$last" "$VERSION" | sort -V | tail -1)" != "$VERSION" -o "$last" = "$VERSION" ]; then
+            echo "::error::Version $VERSION must be higher than $last"; exit 1
+          fi
+          python3 -m py_compile src/*.py src/system/dartcraft-update
+          bash -n setup.sh src/install.sh src/system/dartcraft-image src/system/autodarts-update
+          python3 make-release.py "$VERSION" "$NOTES"
+          gh release create "v$VERSION" "dartcraft-board-$VERSION.tar.gz" release.json --title "Version $VERSION" --notes "$NOTES" --latest
