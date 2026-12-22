@@ -1,34 +1,85 @@
-# Publishes an update for every DartCraft board.
-# On GitHub: Actions > Publish an update > Run workflow, then type the version and what changed.
+# Publishes DartCraft board updates.  On GitHub: Actions > Publish an update > Run workflow
+#   Beta      packs the "beta" branch for boards with beta versions switched on
+#   Everyone  sends out exactly the beta you tested, and copies it to "main"
 name: Publish an update
 on:
   workflow_dispatch:
     inputs:
+      where:
+        description: "Who gets it?"
+        type: choice
+        options: ["Beta", "Everyone"]
+        default: "Beta"
       version:
-        description: "New version, higher than the last one (for example 1.0.3)"
-        required: true
+        description: "Beta only: the version you are working towards, for example 1.0.8"
+        required: false
       notes:
-        description: "What changed, in a few words customers understand"
-        required: true
+        description: "What changed, in a few words customers understand (Everyone: empty uses the beta's)"
+        required: false
 permissions:
   contents: write
+concurrency: publish
 jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Check, pack and publish
         env:
+          WHERE: ${{ inputs.where }}
           VERSION: ${{ inputs.version }}
           NOTES: ${{ inputs.notes }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          stop() { echo "::error::$1"; exit 1; }
+          higher() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
+          pack() {
+            python3 -m py_compile src/*.py src/system/dartcraft-update
+            bash -n setup.sh src/install.sh src/system/dartcraft-image src/system/autodarts-update
+            COMMIT="$COMMIT" python3 make-release.py "$1" "$NOTES"
+          }
+          git config user.name "DartCraft publisher"
+          git config user.email "actions@users.noreply.github.com"
           last=$(gh release view --json tagName --jq .tagName 2>/dev/null | sed 's/^v//' || true)
-          if [ -n "$last" ] && [ "$(printf '%s\n' "$last" "$VERSION" | sort -V | tail -1)" != "$VERSION" -o "$last" = "$VERSION" ]; then
-            echo "::error::Version $VERSION must be higher than $last"; exit 1
+          now=""
+          if gh release download beta-latest -p release.json -O /tmp/beta.json --clobber 2>/dev/null; then now=$(jq -r .version /tmp/beta.json); fi
+          base=${now%%-beta.*}
+
+          if [ "$WHERE" = "Beta" ]; then
+            [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop "Type a version like 1.0.8 (without the word beta, that is added for you)"
+            [ -n "$NOTES" ] || stop "Say in a few words what changed"
+            [ -z "$last" ] || higher "$VERSION" "$last" || stop "Everyone already has $last, so the next version must be higher"
+            [ -z "$base" ] || [ "$base" = "$VERSION" ] || higher "$VERSION" "$base" || stop "The beta is already at $base"
+            n=1; [ "$base" != "$VERSION" ] || n=$(( ${now##*.} + 1 ))
+            git checkout -q -B beta origin/beta || stop "There is no branch called beta yet"
+            COMMIT=$(git rev-parse HEAD)
+            new="$VERSION-beta.$n"
+            pack "$new"
+            if gh release view beta-latest >/dev/null 2>&1; then
+              gh release upload beta-latest "dartcraft-board-$new.tar.gz"
+              gh release upload beta-latest release.json --clobber
+              gh release edit beta-latest --title "Beta: $new" --notes "$NOTES" --prerelease
+              for f in $(gh release view beta-latest --json assets --jq '.assets[].name'); do
+                case "$f" in "dartcraft-board-$new.tar.gz"|release.json) ;; *) gh release delete-asset beta-latest "$f" --yes ;; esac
+              done
+            else
+              gh release create beta-latest "dartcraft-board-$new.tar.gz" release.json --target beta --prerelease --latest=false --title "Beta: $new" --notes "$NOTES"
+            fi
+            echo "### $new is out for beta boards" >> "$GITHUB_STEP_SUMMARY"
+          else
+            [ -n "$now" ] || stop "Publish it to Beta first and test it"
+            [ -z "$last" ] || higher "$base" "$last" || stop "Everyone already has $last. Publish a newer version to Beta first"
+            COMMIT=$(jq -r .commit /tmp/beta.json)
+            [ -n "$NOTES" ] || NOTES=$(jq -r .notes /tmp/beta.json)
+            git checkout -q -B main origin/main
+            git merge --no-edit -m "Version $base" "$COMMIT" || stop "main has changes that clash with beta. Make changes in beta only"
+            git diff --quiet "$COMMIT" -- src setup.sh make-release.py || stop "main has code that was never in beta. Make changes in beta only"
+            pack "$base"
+            git push origin HEAD:refs/heads/main
+            gh release create "v$base" "dartcraft-board-$base.tar.gz" release.json --target main --latest --title "Version $base" --notes "$NOTES"
+            git push origin HEAD:refs/heads/beta || echo "beta already has newer work, leaving it as it is"
+            echo "### $base (tested as $now) is out for everyone" >> "$GITHUB_STEP_SUMMARY"
           fi
-          python3 -m py_compile src/*.py src/system/dartcraft-update
-          bash -n setup.sh src/install.sh src/system/dartcraft-image src/system/autodarts-update
-          python3 make-release.py "$VERSION" "$NOTES"
-          gh release create "v$VERSION" "dartcraft-board-$VERSION.tar.gz" release.json --title "Version $VERSION" --notes "$NOTES" --latest
