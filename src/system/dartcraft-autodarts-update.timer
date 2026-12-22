@@ -1,10 +1,10 @@
 [Unit]
-Description=Look for Autodarts updates soon after start-up and every night
+Description=Look for Autodarts updates once a day, at a moment when nobody is playing
 
 [Timer]
-OnBootSec=2min
-OnCalendar=*-*-* 04:00
-RandomizedDelaySec=2min
+OnBootSec=35min
+OnUnitInactiveSec=30min
+RandomizedDelaySec=5min
 
 [Install]
 WantedBy=timers.target

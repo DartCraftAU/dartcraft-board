@@ -57,8 +57,8 @@ class Board:
             return s
 
     def busy(self):
-        """Not a good moment for an automatic update: someone is setting up, or has the page open."""
-        return bool(self.net.mode in ("hotspot", "connecting") or self.darts.busy or self.care.job.running
+        """Not a good moment for an automatic update: someone is playing, setting up, or has the page open."""
+        return bool(self.net.mode in ("hotspot", "connecting") or not self.darts.quiet() or self.darts.busy or self.care.job.running
                     or (self.last_view and time.monotonic() - self.last_view < 300))
 
     def fresh(self):

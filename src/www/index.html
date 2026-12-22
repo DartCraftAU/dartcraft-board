@@ -290,9 +290,9 @@ function settingsView(){
   ${c?.count>2&&d.board?'<div class="card"><h2>Calibration</h2><p class="dim">Do this again if the scores are off, or if the board or a camera has moved.</p><div class="acts"><button class="b alt sm" data-go="calibrate">Calibrate again</button></div></div>':''}`);
   if(view==='set-update')return sub('Board update',`${f.can_update?`<div class="card"><h2>Version ${vname(S.version)}</h2>
   ${checking?'<p class="busy dim"><span class="spin"></span>Checking for updates</p>':`<p class="dim">${u.installing?'Updating now.':u.available?`Version ${vname(u.latest)} is ready. ${esc(u.notes)}`:u.error?'':u.age==null?'Not checked for updates yet.':`You\u2019re up to date. Checked ${ago(u.age)}.`} ${esc(u.message)}</p>${u.error&&!u.available?errBox('Couldn\u2019t check for updates. '+u.error):''}${u.installing?'':`<div class="acts">${u.available?'<button class="b sm" data-do="update-install">Update now</button>':'<button class="b alt sm" data-do="update-check">Check now</button>'}</div>`}`}
-  ${toggle('auto-board',f.auto_board,'Automatic updates','New versions install by themselves.')}</div>`:''}`);
+  ${toggle('auto-board',f.auto_board,'Automatic updates','New versions install by themselves, but never during a game.')}</div>`:''}`);
   if(view==='set-autodarts')return sub('Autodarts',`<div class="card"><h2>Version ${esc(f.autodarts||'unknown')}</h2><p class="dim">The software that scores your darts.</p>${status('Autodarts update')||`<div class="acts"><button class="b alt sm" data-do="autodarts-update" ${j.running?'disabled':''}>Update now</button></div>`}
-  ${toggle('auto',f.auto,'Automatic updates','New versions install by themselves.')}</div>
+  ${toggle('auto',f.auto,'Automatic updates','New versions install by themselves, but never during a game.')}</div>
   <div class="card"><h2>Restart Autodarts</h2><p class="dim">Try this if scoring stops. It\u2019s quicker than restarting the whole board.</p><div class="acts"><button class="b alt sm" data-do="autodarts-restart">Restart Autodarts</button></div></div>`);
   if(view==='set-power')return sub('Restart or turn off',`<div class="card"><h2>Restart</h2><p class="dim">Fixes most problems. It takes about a minute.</p><div class="acts"><button class="b sm" data-do="restart">Restart</button></div></div>
   <div class="card"><h2>Turn off</h2><p class="dim">Before you unplug it for a while.</p><div class="acts"><button class="b alt sm" data-do="off">Turn off</button></div></div>`);
@@ -314,6 +314,8 @@ const ASK={
   restart:{t:'Restart the board?',p:'It takes about a minute. Finish your game first.',y:'Restart'},
   off:{t:'Turn off the board?',p:'To start it again, unplug it and plug it back in.',y:'Turn off'},
   'update-install':{t:'Update the board?',p:'It takes about a minute. Your settings and calibration are kept. Please don\u2019t unplug it while it updates.',y:'Update now'},
+  'autodarts-update':{t:'Update Autodarts?',p:'Scoring stops for a minute or two if there\u2019s a new version. Finish your game first.',y:'Update now'},
+  'autodarts-restart':{t:'Restart Autodarts?',p:'Scoring stops for about a minute. Finish your game first.',y:'Restart'},
   'system-update':{t:'Update the system?',p:'This can take up to 20 minutes. Please don\u2019t unplug the board until it\u2019s done.',y:'Start update'},
   reset:{t:'Clear everything?',p:'This removes the Wi-Fi, Autodarts account and calibration from this board. You\u2019ll need to set it up again.',y:'Clear everything',red:true}};
 

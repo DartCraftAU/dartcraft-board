@@ -7,6 +7,7 @@ from common import CFG, SPEED, STATE, log, nap, read_json, write_json
 API = os.environ.get("DC_AUTODARTS", "http://127.0.0.1:3180")
 CAMFILE = os.path.join(STATE, "cameras.json")
 FIRST_CHOICE = (1280, 720)
+QUIET = 1800 * SPEED        # updates wait until nothing has happened on the board for this long
 
 
 def api(method, path, body=None, timeout=10):
@@ -44,7 +45,33 @@ class Darts:
         self.cam_note = ""
         self.down_since = None
         self.restart = lambda: False        # set by board.py: restarts Autodarts
+        self.blind = False                  # Autodarts answers, but no longer says what the board is doing
+        self.seen, self.active_at, self.thrown_at = None, time.monotonic(), None    # just switched on counts as about to play
         self.failed_before_first = False    # calibration failed on a board that never had one
+
+    # ---- is someone playing?
+    def watch(self):
+        """Autodarts tells what the board is doing. Any change means someone is there."""
+        code, now = api("GET", "/api/state", timeout=5)
+        if code == 0:
+            return
+        self.blind = code != 200 or not isinstance(now, dict) or "running" not in now
+        if self.blind:
+            return
+        seen = (now.get("running"), now.get("status"), now.get("event"), json.dumps(now.get("throws")))
+        if seen != self.seen:
+            if self.seen is not None:
+                self.active_at = time.monotonic()
+                if now.get("throws"):
+                    self.thrown_at = self.active_at
+            self.seen = seen
+
+    def quiet(self):
+        """Nobody has played for half an hour. Only then may an update start by itself."""
+        return time.monotonic() - self.active_at > QUIET and (not self.blind or 3 <= time.localtime().tm_hour < 6)
+
+    def playing(self):
+        return self.thrown_at is not None and time.monotonic() - self.thrown_at < 600 * SPEED
 
     # ---- what the page shows
     def state(self):
@@ -285,6 +312,7 @@ class Darts:
             self.wake.wait(6 * SPEED)
             self.wake.clear()
             try:
+                self.watch()
                 s = self.state()
                 if not s["running"]:
                     now = time.monotonic()
@@ -305,6 +333,8 @@ class Darts:
                             continue
                     elif s["pending"]:
                         api("POST", "/api/setup/finish", timeout=20)
+                if self.playing():
+                    continue                # nothing touches the cameras during a game
                 cams = self.cameras()       # a new, missing or swapped camera is checked by itself
                 seen = read_json(CAMFILE)
                 if cams and cams["real"] and (self.needs_choosing(cams) and seen.get("plugged") != cams["real"]

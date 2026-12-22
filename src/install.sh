@@ -24,4 +24,4 @@ system/system-update hold || echo "could not lock the start-up files"
 python3 -m compileall -q . || true
 systemctl daemon-reload || true
 systemctl enable dartcraft-board.service dartcraft-three-times.service dartcraft-firstboot.service dartcraft-update-check.timer
-systemctl try-restart dartcraft-update-check.timer || true     # picks up a changed schedule
+systemctl try-restart dartcraft-update-check.timer dartcraft-autodarts-update.timer || true     # picks up a changed schedule, leaves a switched off one alone

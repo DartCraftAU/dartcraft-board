@@ -150,7 +150,7 @@ def auto():
     elif json.load(open(STATE + "/update.json")).get("failed_version") == new:
         print(new, "did not work before, leaving it for a newer one or the button")
     elif json.loads(urllib.request.urlopen(HELLO, timeout=5).read()).get("busy"):
-        print(new, "is ready. The board is being set up or its page is open, trying again later")
+        print(new, "is ready. The board is in use, trying again later")
     else:
         print("Installing", new)
         subprocess.run(["systemctl", "start", "--no-block", "dartcraft-update.service"], timeout=30)

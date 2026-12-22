@@ -8,6 +8,9 @@ AD_HOME=$(getent passwd "$AD_USER" | cut -d: -f6)
 AD_UID=$(id -u "$AD_USER")
 BIN="$AD_HOME/.local/share/autodarts/autodarts"
 PAUSE="$STATE/autodarts-update-pause"
+PENDING="$STATE/autodarts-update-pending"     # the version before, while a new one has not proven itself
+LOOKED="$STATE/autodarts-update-looked"
+HELLO=${DC_HELLO:-http://127.0.0.1/api/hello}
 
 as_user() { runuser -u "$AD_USER" -- env HOME="$AD_HOME" USER="$AD_USER" XDG_RUNTIME_DIR="/run/user/$AD_UID" PATH="$AD_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" NO_COLOR=1 "$@"; }
 version() { as_user "$BIN" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' | head -1; }
@@ -19,25 +22,43 @@ healthy() {
   return 1
 }
 
+# Never during a game: the board says when nobody has played, set anything up or had the page open for a while
+free() { curl -fs -m 10 "$HELLO" | grep -q '"busy": *false'; }
+
+go_back() {
+  echo "Autodarts $2 did not start, going back to $1"
+  touch "$PAUSE"
+  as_user bash -c 'set -o pipefail; curl -fsSL https://autodarts.sh | bash -s -- --headless -V "$1" --no-color' _ "$1" </dev/null
+  as_user systemctl --user restart autodarts.service
+  healthy && { rm -f "$PENDING"; echo "Back on Autodarts $1"; }
+}
+
 [ -x "$BIN" ] || { echo "Autodarts is not installed"; exit 1; }
+# Switched off between the download and the restart: the new version started by itself with the power. Did it work?
+if [ -s "$PENDING" ]; then
+  if healthy; then rm -f "$PENDING"; else go_back "$(cat "$PENDING")" "$(version)"; exit 1; fi
+fi
 # After a bad update, leave the working version alone for a week (the button still works)
 if [ "${1:-}" != "--now" ] && [ -n "$(find "$PAUSE" -mtime -7 2>/dev/null)" ]; then
   echo "Automatic updates are paused after a version that did not start"; exit 0
+fi
+if [ "${1:-}" != "--now" ]; then
+  [ -z "$(find "$LOOKED" -mmin -1200 2>/dev/null)" ] || exit 0       # once a day is enough
+  free || { echo "The board is in use, trying again later"; exit 0; }
 fi
 was_fine=no; curl -fs -m 5 -o /dev/null "$API/api/system" && was_fine=yes
 before=$(version)
 echo "Looking for a newer Autodarts than ${before:-unknown}"
 as_user "$BIN" update </dev/null || { echo "Could not check right now"; exit 1; }
 after=$(version)
+touch "$LOOKED"
 if [ -n "$after" ] && [ "$before" = "$after" ]; then echo "Autodarts $after is up to date"; exit 0; fi
+echo "$before" >"$PENDING"
+if [ "${1:-}" != "--now" ]; then     # someone may have started playing during the download: the new version can wait
+  while ! free; do sleep "${DC_WAIT:-300}"; done
+fi
 echo "Updated from $before to ${after:-unknown}, restarting it"
 as_user systemctl --user restart autodarts.service
-if healthy; then rm -f "$PAUSE"; echo "Autodarts $after is running"; exit 0; fi
-if [ "$was_fine" = yes ] && [ -n "$before" ]; then
-  echo "Autodarts $after did not start, going back to $before"
-  touch "$PAUSE"
-  as_user bash -c 'set -o pipefail; curl -fsSL https://autodarts.sh | bash -s -- --headless -V "$1" --no-color' _ "$before" </dev/null
-  as_user systemctl --user restart autodarts.service
-  healthy && echo "Back on Autodarts $before"
-fi
+if healthy; then rm -f "$PAUSE" "$PENDING"; echo "Autodarts $after is running"; exit 0; fi
+if [ "$was_fine" = yes ] && [ -n "$before" ]; then go_back "$before" "$after"; fi
 exit 1
