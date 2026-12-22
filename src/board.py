@@ -48,6 +48,11 @@ class Board:
             self.cache, self.cache_at = s, time.monotonic()
             return s
 
+    def busy(self):
+        """Not a good moment for an automatic update: someone is setting up, or has the page open."""
+        return bool(self.net.mode in ("hotspot", "connecting") or self.darts.busy or self.care.job.running
+                    or (self.last_view and time.monotonic() - self.last_view < 300))
+
     def fresh(self):
         self.cache_at = 0.0
 
@@ -122,7 +127,7 @@ class Handler(BaseHTTPRequestHandler):
         path, b = self.path.split("?")[0], self.board
         if path == "/api/hello" and self.ours():
             # The hotspot page asks this across networks, to see that the board has arrived
-            return self.send(200, {"dartcraft": b.id, "mode": b.net.mode, "version": VERSION}, Access_Control_Allow_Origin="*")
+            return self.send(200, {"dartcraft": b.id, "mode": b.net.mode, "version": VERSION, "busy": b.busy()}, Access_Control_Allow_Origin="*")
         if self.ours():
             if path in FILES:
                 b.net.last_use = time.monotonic()

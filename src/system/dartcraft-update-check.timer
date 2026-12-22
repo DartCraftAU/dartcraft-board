@@ -1,10 +1,10 @@
 [Unit]
-Description=Look for newer DartCraft board software once a day
+Description=Look for newer DartCraft board software a few times a day
 
 [Timer]
-OnBootSec=10min
-OnUnitActiveSec=1d
-RandomizedDelaySec=1h
+OnBootSec=5min
+OnUnitActiveSec=3h
+RandomizedDelaySec=15min
 
 [Install]
 WantedBy=timers.target

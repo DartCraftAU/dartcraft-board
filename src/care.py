@@ -5,6 +5,8 @@ from common import CFG, HERE, STATE, log, nap, read, read_json, run
 
 INSTALLER = "https://autodarts.sh"
 UPDATER = os.path.join(HERE, "system", "dartcraft-update")
+BETA = os.path.join(STATE, "beta")                  # there when beta versions are switched on
+NO_AUTO = os.path.join(STATE, "no-auto-update")     # there when the owner switched automatic board updates off
 
 
 def account():
@@ -35,10 +37,14 @@ def autodarts_version():
     return m.group(0) if m else ""
 
 
-def newer(a, b):
+def wanted(new, now):
+    """The same rule as in system/dartcraft-update: newer, or back to normal after beta versions."""
     def order(v):
-        return tuple(map(int, v.split("."))) if re.fullmatch(r"\d+\.\d+\.\d+", v or "") else (-1,)
-    return order(a) > order(b)
+        m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?", v or "")
+        return (*map(int, m.group(1, 2, 3)), 0 if m.group(4) else 1, int(m.group(4) or 0)) if m else (-1,)
+    if order(new) == (-1,):
+        return False
+    return order(new) > order(now) or ("-beta" in now and "-beta" not in new and not os.path.exists(BETA))
 
 
 def system_summary(lines):
@@ -94,7 +100,7 @@ class Job:
 class Care:
     def __init__(self, network):
         self.net, self.job = network, Job()
-        self.version, self.looked = "", 0
+        self.version, self.version_at, self.looked = "", 0.0, 0
         self._slow, self._slow_at = {}, 0.0
 
     # ---- facts for the settings page
@@ -102,7 +108,8 @@ class Care:
         if time.monotonic() - self._slow_at > 20 or not self._slow:
             mem = {k: int(v.split()[0]) for k, v in (l.split(":", 1) for l in read("/proc/meminfo").splitlines() if ":" in l)}
             disk = shutil.disk_usage("/")
-            self.version = autodarts_version() or self.version
+            if not self.version or time.monotonic() - self.version_at > 300:    # slow to ask on a small board
+                self.version, self.version_at = autodarts_version() or self.version, time.monotonic()
             self._slow = {
                 "autodarts": self.version,
                 "auto": run("systemctl", "is-enabled", "-q", "dartcraft-autodarts-update.timer")[0] == 0,
@@ -116,7 +123,8 @@ class Care:
                 "saved": self.net.saved(),
             }
             self._slow_at = time.monotonic()
-        return {**self._slow, "update": self.update_state(), "can_update": bool(CFG["update_url"]), "job": self.job.view()}
+        return {**self._slow, "update": self.update_state(), "can_update": bool(CFG["update_url"]),
+                "auto_board": not os.path.exists(NO_AUTO), "beta": os.path.exists(BETA), "job": self.job.view()}
 
     def update_state(self):
         """Newer DartCraft software? Someone opening the page is also a reason to look, at most every 6 hours."""
@@ -130,7 +138,7 @@ class Care:
             run("systemctl", "show", "dartcraft-update.service", "-p", "ActiveState", "--value")[1].strip() == "activating"
         return {"latest": up.get("latest"), "notes": up.get("notes") or "", "message": up.get("message") or "", "phase": up.get("phase"),
                 "error": up.get("error") or "", "age": max(0, round(now - up["checked"])) if up.get("checked") else None,
-                "installing": installing, "available": bool(CFG["update_url"]) and newer(up.get("latest"), read(HERE + "/VERSION").strip())}
+                "installing": installing, "available": bool(CFG["update_url"]) and wanted(up.get("latest"), read(HERE + "/VERSION").strip())}
 
     @staticmethod
     def power_low():
@@ -174,7 +182,6 @@ class Care:
     # ---- buttons
     def act(self, what, body):
         """Returns (ok, message)."""
-        self._slow_at = 0
         if what in ("restart", "off"):
             threading.Timer(2, run, ["systemctl", "reboot" if what == "restart" else "poweroff"]).start()
             return True, ""
@@ -182,7 +189,7 @@ class Care:
             return autodarts_service("restart"), "Autodarts is restarting. This takes about 30 seconds."
         if what == "autodarts-update":
             return self.job.start("Autodarts update", [("Looking for a newer version", [os.path.join(HERE, "system", "autodarts-update"), "--now"])],
-                                  lambda lines: ((lines[-1] if lines else "Done") + ".", False)), ""
+                                  self.autodarts_summary), ""
         if what == "job-clear":
             if not self.job.running:
                 self.job.name = ""
@@ -190,7 +197,27 @@ class Care:
         if what == "auto":
             on = bool(body.get("on"))
             ok = run("systemctl", "enable" if on else "disable", "--now", "dartcraft-autodarts-update.timer")[0] == 0
-            return ok, "Automatic updates are " + ("on." if on else "off.")
+            if ok:
+                self._slow["auto"] = on     # the page can show it straight away
+            return ok, ""
+        if what == "beta":
+            if body.get("on"):
+                open(BETA, "w").close()
+                run(UPDATER, "check", timeout=90)
+            else:
+                if os.path.exists(BETA):
+                    os.remove(BETA)
+                if "-beta" in read(HERE + "/VERSION"):      # back to the normal version right away
+                    return run("systemctl", "start", "--no-block", "dartcraft-update.service")[0] == 0, ""
+                run(UPDATER, "check", timeout=90)
+            return True, ""
+        if what == "auto-board":
+            if body.get("on"):
+                if os.path.exists(NO_AUTO):
+                    os.remove(NO_AUTO)
+            else:
+                open(NO_AUTO, "w").close()
+            return True, ""
         if what == "update-check":
             run(UPDATER, "check", timeout=90)       # the page shows what it found, or why it couldn't
             return True, ""
@@ -202,13 +229,22 @@ class Care:
             return self.job.start("System update", [("Looking for updates", apt + ["update"]), ("Installing updates. Leave the power on", apt + ["upgrade"]),
                                                     ("Tidying up", ["apt-get", "clean"])], system_summary), ""
         if what == "forget":
-            return self.net.forget(str(body.get("uuid") or "")), "Forgotten."
+            ok = self.net.forget(str(body.get("uuid") or ""))
+            self._slow["saved"] = self.net.saved()
+            return ok, ""
         if what == "ssh":
-            return self.ssh(body)
+            ok, msg = self.ssh(body)
+            if ok:
+                self._slow["ssh"] = bool(body.get("on"))
+            return ok, msg
         if what == "reset":
             threading.Timer(2, self.factory_reset).start()
             return True, ""
         return False, "Unknown action."
+
+    def autodarts_summary(self, lines):
+        self.version_at = self._slow_at = 0
+        return (lines[-1] if lines else "Done") + ".", False
 
     def ssh(self, body):
         """Off on every board that leaves the workshop. Uses the board's own login password."""
@@ -227,7 +263,7 @@ class Care:
             shutil.rmtree(d, ignore_errors=True)
         for s in self.net.saved():
             run("nmcli", "connection", "delete", s["uuid"])
-        for f in ("cameras.json",):
+        for f in ("cameras.json", "no-auto-update", "beta"):
             if os.path.exists(os.path.join(STATE, f)):
                 os.remove(os.path.join(STATE, f))
         run("systemctl", "disable", "ssh.service", "ssh.socket")

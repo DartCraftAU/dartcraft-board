@@ -21,3 +21,4 @@ printf '[Manager]\nRuntimeWatchdogSec=14\n' >/etc/systemd/system.conf.d/dartcraf
 python3 -m compileall -q . || true
 systemctl daemon-reload || true
 systemctl enable dartcraft-board.service dartcraft-three-times.service dartcraft-firstboot.service dartcraft-update-check.timer
+systemctl try-restart dartcraft-update-check.timer || true     # picks up a changed schedule

@@ -2,18 +2,21 @@
 """Updates the DartCraft board software, and goes back by itself if the new version doesn't work.
 
   dartcraft-update check      look for a newer version
+  dartcraft-update auto       look, and install it too unless that is switched off or someone is using the page
   dartcraft-update install    install it (add --force to install the same or an older version)
+With beta versions switched on, the newest of the normal and the beta version counts. Switched off again,
+a board on a beta version goes back to the normal one, even though its number is lower.
 Each version lives in /opt/dartcraft/releases/<version>; /opt/dartcraft/current points at the one in use.
 """
 import fcntl, hashlib, ipaddress, json, os, re, shutil, subprocess, sys, tarfile, time
-import urllib.parse, urllib.request
+import urllib.error, urllib.parse, urllib.request
 
 ROOT = os.environ.get("DC_ROOT", "/opt/dartcraft")
 STATE = os.environ.get("DC_STATE", "/var/lib/dartcraft")
 CONF = os.environ.get("DC_CONF", "/etc/dartcraft/board.json")
 HELLO = os.environ.get("DC_HELLO", "http://127.0.0.1/api/hello")
 CURRENT, RELEASES = ROOT + "/current", ROOT + "/releases"
-NUMBER = re.compile(r"\d+\.\d+\.\d+")
+NUMBER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?")
 
 
 def version_in(folder):
@@ -24,7 +27,18 @@ def version_in(folder):
 
 
 def order(v):
-    return tuple(map(int, v.split("."))) if NUMBER.fullmatch(v or "") else (-1,)
+    """1.0.8-beta.1 < 1.0.8-beta.2 < 1.0.8 < 1.0.9-beta.1"""
+    m = NUMBER.fullmatch(v or "")
+    return (*map(int, m.group(1, 2, 3)), 0 if m.group(4) else 1, int(m.group(4) or 0)) if m else (-1,)
+
+
+def beta_on():
+    return os.path.exists(STATE + "/beta")
+
+
+def wanted(new, now):
+    """Should this board move from version now to version new?"""
+    return order(new) > order(now) or ("-beta" in now and not beta_on() and new != now)
 
 
 def save(**new):
@@ -56,6 +70,13 @@ def base_url():
     return url.rstrip("/") + "/"
 
 
+def beta_url(base):
+    """GitHub never counts a beta as its latest release, so betas sit under a fixed name of their own."""
+    if base.endswith("/releases/latest/download/"):
+        return base[:-len("latest/download/")] + "download/beta-latest/"
+    return base + "beta/"
+
+
 def fetch(url, limit):
     req = urllib.request.Request(url, headers={"User-Agent": "dartcraft-board"})
     with urllib.request.urlopen(req, timeout=30) as r:
@@ -65,13 +86,27 @@ def fetch(url, limit):
     return data
 
 
-def look():
-    info = json.loads(fetch(base_url() + "release.json", 20000))
+def ask(base):
+    info = json.loads(fetch(base + "release.json", 20000))
+    info["base"] = base
     if not (NUMBER.fullmatch(info["version"]) and re.fullmatch(r"[\w.\-]+\.tar\.gz", info["file"])
             and re.fullmatch(r"[0-9a-f]{64}", info["sha256"])):
         raise RuntimeError("The update information is not complete.")
+    return info
+
+
+def look():
+    info = ask(base_url())
+    if beta_on():
+        try:
+            beta = ask(beta_url(info["base"]))
+            if order(beta["version"]) > order(info["version"]):
+                info = beta
+        except urllib.error.HTTPError as e:
+            if e.code != 404:       # 404: there is no beta at the moment
+                raise
     save(latest=info["version"], notes=str(info.get("notes", ""))[:300], checked=time.time(), message="", error="",
-         available=order(info["version"]) > order(version_in(CURRENT)))
+         available=wanted(info["version"], version_in(CURRENT)))
     return info
 
 
@@ -104,14 +139,32 @@ def activate(folder):
     return "it did not start"
 
 
+def auto():
+    info = look()
+    new = info["version"]
+    if not wanted(new, version_in(CURRENT)):
+        print("Already up to date")
+        return 0
+    if os.path.exists(STATE + "/no-auto-update"):
+        print(new, "is ready. Automatic updates are off")
+    elif json.load(open(STATE + "/update.json")).get("failed_version") == new:
+        print(new, "did not work before, leaving it for a newer one or the button")
+    elif json.loads(urllib.request.urlopen(HELLO, timeout=5).read()).get("busy"):
+        print(new, "is ready. The board is being set up or its page is open, trying again later")
+    else:
+        print("Installing", new)
+        subprocess.run(["systemctl", "start", "--no-block", "dartcraft-update.service"], timeout=30)
+    return 0
+
+
 def install(force):
     info = look()
     new, old = info["version"], os.path.realpath(CURRENT)
-    if not force and order(new) <= order(version_in(CURRENT)):
+    if not force and not wanted(new, version_in(CURRENT)):
         print("Already up to date")
         return 0
     save(phase="installing", message="")
-    data = fetch(base_url() + info["file"], 20_000_000)
+    data = fetch(info["base"] + info["file"], 20_000_000)
     if hashlib.sha256(data).hexdigest() != info["sha256"]:
         raise RuntimeError("The download was damaged. Please try again.")
     folder, fresh = f"{RELEASES}/{new}", f"{RELEASES}/.{new}.new"
@@ -136,12 +189,12 @@ def install(force):
         if os.path.isdir(old) and old != folder:
             activate(old)
             shutil.rmtree(folder, ignore_errors=True)
-        save(phase="failed", available=True, message=f"Version {new} did not work, so the board went back to {version_in(old)}.")
+        save(phase="failed", available=True, failed_version=new, message=f"Version {new} did not work, so the board went back to {version_in(old)}.")
         return 1
     for name in os.listdir(RELEASES):   # keep this version and the one before
         if name not in (new, os.path.basename(old)):
             shutil.rmtree(f"{RELEASES}/{name}", ignore_errors=True)
-    save(phase="done", available=False, message=f"Updated to version {new}.")
+    save(phase="done", available=False, message="")
     print("Now on", new)
     return 0
 
@@ -153,6 +206,8 @@ def main():
         try:
             if sys.argv[1:2] == ["install"]:
                 return install("--force" in sys.argv)
+            if sys.argv[1:2] == ["auto"]:
+                return auto()
             print("Newest version:", look()["version"])
             return 0
         except (OSError, ValueError, KeyError, RuntimeError, tarfile.TarError, subprocess.SubprocessError) as e:
