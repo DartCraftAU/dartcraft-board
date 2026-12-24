@@ -7,6 +7,9 @@ from common import CFG, SPEED, STATE, log, nap, read_json, write_json
 API = os.environ.get("DC_AUTODARTS", "http://127.0.0.1:3180")
 CAMFILE = os.path.join(STATE, "cameras.json")
 FIRST_CHOICE = (1280, 720)
+ASLEEP = os.path.join(os.environ.get("DC_RUN", "/run"), "dartcraft-asleep")     # outlives an update of this software, but not the power going off
+NO_AUTO_SLEEP = os.path.join(STATE, "no-auto-sleep")    # there when the owner switched "Sleep by itself" off
+NAP_AFTER = 3600 * SPEED    # sleeps by itself when nothing has happened on the board for this long
 QUIET = 1800 * SPEED        # updates wait until nothing has happened on the board for this long
 
 
@@ -48,13 +51,19 @@ class Darts:
         self.blind = False                  # Autodarts answers, but no longer says what the board is doing
         self.seen, self.active_at, self.thrown_at = None, time.monotonic(), None    # just switched on counts as about to play
         self.failed_before_first = False    # calibration failed on a board that never had one
+        self.service = lambda verb: False   # set by board.py: starts and stops Autodarts itself
+        self.asleep, self.power = os.path.exists(ASLEEP), ""        # power: "sleeping" or "waking" while that is going on
+        self.was_down, self.back_at = False, -1e9
 
     # ---- is someone playing?
     def watch(self):
         """Autodarts tells what the board is doing. Any change means someone is there."""
         code, now = api("GET", "/api/state", timeout=5)
         if code == 0:
+            self.was_down = True
             return
+        if self.was_down:
+            self.was_down, self.back_at = False, time.monotonic()
         self.blind = code != 200 or not isinstance(now, dict) or "running" not in now
         if self.blind:
             return
@@ -65,6 +74,80 @@ class Darts:
                 if now.get("throws"):
                     self.thrown_at = self.active_at
             self.seen = seen
+        if self.asleep and not self.power and now.get("running"):
+            if time.monotonic() - self.back_at < 120 * SPEED:       # Autodarts was updated or restarted: that is not someone playing
+                api("PUT", "/api/stop")
+            else:
+                log("someone started the board from Autodarts: awake")
+                self.set_asleep(False)
+
+    # ---- sleep and wake
+    def set_asleep(self, on):
+        self.asleep = on
+        try:
+            if on:
+                open(ASLEEP, "w").close()
+            elif os.path.exists(ASLEEP):
+                os.remove(ASLEEP)
+        except OSError as e:
+            log("sleep note:", e)
+
+    def running(self):
+        """Is Autodarts using the cameras? None when it doesn't say."""
+        code, now = api("GET", "/api/state", timeout=5)
+        return now.get("running") if code == 200 and isinstance(now, dict) else None
+
+    def sleep(self):
+        """Cameras off. Autodarts itself stays on, so waking is quick and playing from its website works."""
+        if not self.lock.acquire(blocking=False):
+            return
+        try:
+            self.power, self.error = "sleeping", ""
+            code, _ = api("PUT", "/api/stop")
+            for _ in range(8):
+                if self.running() is False:
+                    log("asleep, answer", code)
+                    break
+                nap(1)
+            else:                           # it won't let go of the cameras: switch Autodarts off instead
+                log("Autodarts did not stop the cameras, answer", code, "- switching it off:", self.service("stop"))
+            self.set_asleep(True)
+        finally:
+            self.power = ""
+            self.lock.release()
+
+    def wake_up(self):
+        if not self.lock.acquire(blocking=False):
+            return
+        try:
+            self.power, self.error, began = "waking", "", time.monotonic()
+            if api("GET", "/api/system", timeout=5)[0] == 0:
+                self.service("start")
+                for _ in range(45):
+                    if api("GET", "/api/system", timeout=3)[0] == 200:
+                        break
+                    nap(2)
+                else:
+                    self.error = "Your board didn\u2019t wake up. Try again, or restart it in Settings."
+                    return
+            api("PUT", "/api/start")
+            info = self.cameras()
+            for _ in range(20):
+                live = obj(api("GET", "/api/cams/stats", timeout=5)[1]).get("fps") or []
+                if live and min(live) > 0 and (not info or len(live) >= len(info["ids"])):
+                    break
+                nap(1)
+            log("awake after", round(time.monotonic() - began), "seconds")
+            self.set_asleep(False)
+            self.active_at = time.monotonic()
+        finally:
+            self.power = ""
+            self.lock.release()
+
+    def nap_time(self, s):
+        """An hour without anything happening on a board that is all set up."""
+        return (s["calibrated"] and s["board"] and not self.blind and not os.path.exists(NO_AUTO_SLEEP)
+                and time.monotonic() - self.active_at > NAP_AFTER)
 
     def quiet(self):
         """Nobody has played for half an hour. Only then may an update start by itself."""
@@ -86,7 +169,7 @@ class Darts:
                          "code": login.get("userCode") or "", "error": login.get("error") or ""},
                "board": board, "pending": bool(status.get("setupPending")),
                "calibrated": bool(status.get("calibrated")) and not read_json(CAMFILE).get("recalibrate"),
-               "busy": self.busy, "error": self.error}
+               "busy": self.busy, "error": self.error, "playing": self.playing()}
         if out["calibrated"] and self.failed_before_first:      # sorted out since, for example in the board manager
             self.error = out["error"] = ""
             self.failed_before_first = False
@@ -314,6 +397,9 @@ class Darts:
             try:
                 self.watch()
                 s = self.state()
+                if not s["running"] and self.asleep:
+                    self.down_since = None
+                    continue
                 if not s["running"]:
                     now = time.monotonic()
                     self.down_since = self.down_since or now
@@ -335,6 +421,12 @@ class Darts:
                         api("POST", "/api/setup/finish", timeout=20)
                 if self.playing():
                     continue                # nothing touches the cameras during a game
+                if self.asleep or self.power:
+                    continue
+                if self.nap_time(s):
+                    log("nobody has played for an hour")
+                    self.sleep()
+                    continue
                 cams = self.cameras()       # a new, missing or swapped camera is checked by itself
                 seen = read_json(CAMFILE)
                 if cams and cams["real"] and (self.needs_choosing(cams) and seen.get("plugged") != cams["real"]

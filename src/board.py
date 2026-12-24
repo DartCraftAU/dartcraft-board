@@ -27,6 +27,7 @@ class Board:
         self.darts = darts.Darts()
         self.care = care.Care(self.net)
         self.darts.restart = lambda: care.autodarts_service("restart")
+        self.darts.service = care.autodarts_service
         self.id = unit_id()
         self.internet = None
         self.last_view = 0.0
@@ -38,7 +39,7 @@ class Board:
         self.last_view = time.monotonic()
         with self.lock:
             waiting = self.cache.get("darts", {}).get("running") and not self.cache["darts"].get("board")    # someone is signing in: answer quicker
-            if self.cache and time.monotonic() - self.cache_at < (0.8 if waiting else 2):
+            if self.cache and time.monotonic() - self.cache_at < (0.8 if waiting or self.darts.power else 2):
                 return self.cache
             n = self.net
             nets = [{"type": d["type"], "ip": network.ip_of(d["dev"]), "name": re.sub(r"^Wi-Fi ", "", d["con"])} for d in network.links()]
@@ -53,12 +54,13 @@ class Board:
                 c = self.darts.cameras() if s["darts"]["running"] else None
                 s["cams"] = c and {"count": len(c["ids"]), "plugged": len(c["real"]), "gone": c["gone"], "size": c["size"], "live": c["live"], "fps": c["fps"]}
                 s["facts"] = self.care.facts()
+                s["power"] = {"asleep": self.darts.asleep, "phase": self.darts.power}
             self.cache, self.cache_at = s, time.monotonic()
             return s
 
     def busy(self):
         """Not a good moment for an automatic update: someone is playing, setting up, or has the page open."""
-        return bool(self.net.mode in ("hotspot", "connecting") or not self.darts.quiet() or self.darts.busy or self.care.job.running
+        return bool(self.net.mode in ("hotspot", "connecting") or not self.darts.quiet() or self.darts.busy or self.darts.power or self.care.job.running
                     or (self.last_view and time.monotonic() - self.last_view < 300))
 
     def fresh(self):
@@ -196,9 +198,10 @@ class Handler(BaseHTTPRequestHandler):
             b.fresh()
             return self.send(200, d.state())
         jobs = {"/api/board": lambda: d.use_board(str(body.get("id") or "") or None, str(body.get("name") or "")),
-                "/api/cameras": d.check_cameras, "/api/calibrate": d.calibrate}
+                "/api/cameras": lambda: (d.asleep and d.wake_up(), d.check_cameras()), "/api/calibrate": lambda: (d.asleep and d.wake_up(), d.calibrate()),
+                "/api/power": d.wake_up if body.get("on") else d.sleep}
         if path in jobs:
-            if d.busy:
+            if d.busy or d.power:
                 return self.send(409, {"error": "One moment, still busy."})
             threading.Thread(target=jobs[path], daemon=True).start()
             time.sleep(0.4)

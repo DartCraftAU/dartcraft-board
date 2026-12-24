@@ -7,6 +7,7 @@ INSTALLER = "https://autodarts.sh"
 UPDATER = os.path.join(HERE, "system", "dartcraft-update")
 BETA = os.path.join(STATE, "beta")                  # there when beta versions are switched on
 NO_AUTO = os.path.join(STATE, "no-auto-update")     # there when the owner switched automatic board updates off
+NO_AUTO_SLEEP = os.path.join(STATE, "no-auto-sleep")
 SYSTEM_UPDATE = os.path.join(HERE, "system", "system-update")
 
 
@@ -125,7 +126,7 @@ class Care:
             }
             self._slow_at = time.monotonic()
         return {**self._slow, "update": self.update_state(), "can_update": bool(CFG["update_url"]),
-                "auto_board": not os.path.exists(NO_AUTO), "beta": os.path.exists(BETA), "job": self.job.view()}
+                "auto_board": not os.path.exists(NO_AUTO), "auto_sleep": not os.path.exists(NO_AUTO_SLEEP), "beta": os.path.exists(BETA), "job": self.job.view()}
 
     def update_state(self):
         """Newer DartCraft software? Someone opening the page is also a reason to look, at most every 6 hours."""
@@ -212,12 +213,12 @@ class Care:
                     return run("systemctl", "start", "--no-block", "dartcraft-update.service")[0] == 0, ""
                 run(UPDATER, "check", timeout=90)
             return True, ""
-        if what == "auto-board":
-            if body.get("on"):
-                if os.path.exists(NO_AUTO):
-                    os.remove(NO_AUTO)
-            else:
-                open(NO_AUTO, "w").close()
+        if what in ("auto-board", "auto-sleep"):
+            off = NO_AUTO if what == "auto-board" else NO_AUTO_SLEEP
+            if not body.get("on"):
+                open(off, "w").close()
+            elif os.path.exists(off):
+                os.remove(off)
             return True, ""
         if what == "update-check":
             run(UPDATER, "check", timeout=90)       # the page shows what it found, or why it couldn't
@@ -265,7 +266,7 @@ class Care:
             shutil.rmtree(d, ignore_errors=True)
         for s in self.net.saved():
             run("nmcli", "connection", "delete", s["uuid"])
-        for f in ("cameras.json", "kit.json", "no-auto-update", "beta"):
+        for f in ("cameras.json", "kit.json", "no-auto-update", "no-auto-sleep", "beta"):
             if os.path.exists(os.path.join(STATE, f)):
                 os.remove(os.path.join(STATE, f))
         run("systemctl", "disable", "ssh.service", "ssh.socket")

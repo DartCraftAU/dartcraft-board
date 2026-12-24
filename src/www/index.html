@@ -93,6 +93,14 @@ dialog::backdrop{background:rgba(17,20,23,.5)}dialog form{padding:26px 22px 14px
 @media(prefers-reduced-motion:no-preference){dialog[open]{animation:pop .2s ease-out}#art>div{animation:in .35s ease-out}}@keyframes pop{from{transform:translateY(20px);opacity:0}}@keyframes in{from{opacity:0}}
 @media(prefers-reduced-motion:reduce){.turn{animation:none}.spin,.switch.wait i:after{animation-duration:4s}.switch i,.switch i:after{transition:none}}
 .todo{list-style:none;margin:0 0 4px;padding:0}.todo li{display:flex;align-items:center;gap:12px;min-height:44px;color:#6a727a;font-weight:500}.todo li.ok,.todo li.on{color:var(--ink)}.todo i{width:22px;height:22px;display:flex;align-items:center;justify-content:center;flex:none;color:var(--green)}.todo li:not(.ok):not(.on) i:after{content:"";width:8px;height:8px;border-radius:50%;background:#c3c8cd}
+/* ready, asleep, waking: words on top, the board in the middle, buttons in a dock */
+.dock main{display:contents}.top{order:0;flex:none;width:100%;max-width:640px;margin:0 auto;padding:22px 24px 0}.top h1{font-size:clamp(32px,10.2vw,40px);line-height:1.05;letter-spacing:-.035em;margin:0 0 6px}.top p{margin:0 0 6px}.top .err{margin:10px 0 0}
+.dock #art{order:1;margin:0!important;min-height:250px}.dock .kit{--w:min(108vw,600px);--w:min(108cqw,112cqh,760px);top:calc(50% - var(--w)/2)}
+.bar{order:2;flex:none;display:flex;gap:8px;background:#fff;border-radius:28px;padding:12px;width:calc(100% - 28px);max-width:480px;margin:0 auto max(18px,env(safe-area-inset-bottom))}
+.bar .b{flex:1;min-height:72px;border-radius:20px;font-size:20px;margin:0}.bar .off{flex:1;min-height:72px;border-radius:20px;background:var(--bg);color:var(--dim);font-weight:500;display:flex;align-items:center;justify-content:center}
+.mini{flex:none;width:82px;min-height:72px;border:0;border-radius:18px;background:none;color:inherit;font:500 13px/1.2 Instrument,system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;cursor:pointer;padding:0}@media(max-width:350px){.mini{width:68px}}@media(hover:hover){.mini:hover{background:var(--bg)}}
+@media(min-width:600px) and (orientation:landscape){body.dock:not(.plain) #wrap{flex-direction:column;align-items:stretch;gap:0;padding:76px 0 0;max-width:none}body.dock:not(.plain) #banner:not(:empty)+#wrap{padding-top:0}.top{max-width:1160px;padding:6px 32px 0}.dock #art{align-self:stretch;position:relative;top:0;height:auto}}
+@media(min-width:600px) and (orientation:landscape) and (max-height:560px){body.dock:not(.plain) #wrap{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;column-gap:12px;padding:64px 24px 12px}.dock #art{grid-column:1;grid-row:1/3}.top{grid-column:2;grid-row:1;align-self:end;padding:0 8px 16px}.bar{grid-column:2;grid-row:2;align-self:start;width:100%;margin:0}}
 main a:not(.b):not(.row){color:inherit}#first{animation:in .3s 1.5s both}
 .addapp{display:flex;align-items:center;gap:12px}#banner>.addapp{padding:12px 8px 12px 12px}.addapp img{width:48px;height:48px;border-radius:11px;flex:none}#banner .addapp p{flex:1;margin:0;line-height:1.3;font-size:16px}.addapp .b.sm{margin:0;flex:none;padding:10px 14px}.x{background:none;border:0;width:40px;height:44px;padding:10px;flex:none;color:var(--dim);cursor:pointer}.x svg{width:20px;height:20px;display:block}
 .how{margin:14px 0 20px}.how svg{vertical-align:-5px;margin:0 2px}
@@ -147,15 +155,24 @@ const wait=(h,p='')=>{scene='wait';return `<h1>${h}</h1>${p?`<p class="dim">${p}
 const errBox=e=>e?`<p class="err" role="alert">${esc(e)}</p>`:'';
 const ico=(d,s=24,w=1.7)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${d}</svg>`;
 const SLIDERS=ico('<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>'),CROSS=ico('<path d="M5 5l14 14M19 5L5 19"/>'),GO=`<span class="go">${ico('<path d="M9 5l7 7-7 7"/>',18,2)}</span>`,YES=`<span class="yes">${ico('<path d="M5 12.5l4.5 4.5L19 7.5"/>',20,2.4)}</span>`;
+const AIM=ico('<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.4"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/>'),MOON=ico('<path d="M20 14.2A8.3 8.3 0 0 1 9.8 4 8.3 8.3 0 1 0 20 14.2z"/>');
+let docked=false;const dock=(h,p,bar)=>{docked=true;return `<div class="top"><h1>${h}</h1>${p}</div><div class="bar">${bar}</div>`};
+/* asleep: cameras off. The scenes "lost" and "wait" show the light ring off, "wait" with the light going round */
+function sleepView(){
+  const p=S.power,e=errBox(S.darts?.error);
+  if(p.phase==='sleeping'){scene='lost';return dock('Going to sleep','<p class="dim">Turning off the cameras.</p>','<div class="off">One moment</div>')}
+  if(p.phase==='waking'){scene='wait';return dock('Waking up','<p class="dim">This won\u2019t take long.</p>','<div class="off">Starting the cameras</div>')}
+  scene='lost';return dock('Asleep',`<p class="dim">The cameras are off.</p>${e}`,'<button class="b" data-power="1">Wake up</button>');
+}
 const inSettings=()=>view.startsWith('set');
 function setMenu(open){const l=open?'Close settings':'Settings';if(menu.getAttribute('aria-label')!==l){menu.setAttribute('aria-label',l);menu.title=l;menu.innerHTML=open?CROSS:SLIDERS}}
 function render(){
   if(!S)return;
   const hot=S.mode==='hotspot';
   menu.hidden=hot||view==='next'||view==='bye';setMenu(inSettings());
-  scene='ready';
+  scene='ready';docked=false;
   const h=view==='next'?nextView():view==='bye'?byeView():view==='kit'||needKit()?kitView():view==='join'?joinView():hot||view==='wifi'?wifiView(hot):inSettings()?settingsView():homeView();
-  document.body.className=scene==='pick'?'pick':inSettings()&&!hot?'plain':view==='join'?'short':'';drawArt();
+  document.body.className=scene==='pick'?'pick':inSettings()&&!hot?'plain':view==='join'?'short':docked?'dock':'';drawArt();
   if(h===last)return;
   const a=document.activeElement;if(last&&a&&a.tagName==='INPUT'&&a.type!=='checkbox'&&app.contains(a)&&view!=='join')return; /* never wipe what someone is typing */
   last=h;app.innerHTML=h;
@@ -239,6 +256,7 @@ function linking(d){
 function homeView(){
   const d=S.darts||{},c=S.cams,n=kitN();
   if(S.mode==='connecting')return wait('Connecting to '+esc(S.target));
+  if(S.power?.asleep||S.power?.phase)return sleepView();
   if(S.internet===false&&S.links.length&&!d.board)return `${steps(1)}${wait('No internet yet','The board is on your network, but it can\u2019t reach the internet. Check that your router is online.')}<button class="b box" data-go="wifi">Change Wi-Fi</button>`;
   if(!d.running)return wait('Starting up','This can take 2 minutes after the power goes on.');
   if(d.busy&&!d.board&&d.signed_in)return linking(d);
@@ -267,11 +285,8 @@ function homeView(){
   if(S.note&&!d.calibrated){scene='plug';return `${steps(3)}<h1>Check your cameras</h1>${errBox(S.note)}<button class="b" data-post="/api/cameras">Check again</button><a class="b alt" target="_blank" href="${camPage()}">See the camera pictures</a>`}
   if(!d.calibrated||view==='calibrate'){scene='aim';return `${view==='calibrate'?'':steps(4)}<h1>Line up the cameras</h1>${errBox(d.error)}<p class="dim">It takes about a minute.</p><ol class="list num end"><li>Take every dart out of the board</li><li>Turn the light ring on</li><li>Stand clear</li></ol><button class="b" data-cal>Calibrate</button>${view==='calibrate'?'<button class="b alt" data-go="home">Cancel</button>':''}`}
   const w=S.links.find(x=>x.type==='ethernet')||S.links.find(x=>x.type==='wifi');
-  return `<h1>Ready to play</h1><p class="dim">${d.board_name?`<b>${esc(d.board_name)}</b> is connected to`:'Connected to'} <b>${esc(d.user)}</b>\u2019s account.</p>${errBox(d.error)}
-  ${S.facts?.power_low?'<p class="err">The power supply is too weak. Use the one that came with your kit.</p>':''}
-  <ul class="list end">${w?`<li><div class="row"><span>${w.type==='wifi'?'Wi-Fi':'Network'}</span><span>${w.type==='wifi'?esc(w.name):'Cable'}${YES}</span></div></li>`:''}<li><div class="row"><span>Cameras</span><span>${c.count}${c.count<n?` of ${n}`:''} connected${c.count<n?'':YES}</span></div></li><li><div class="row"><span>Calibration</span><span>Done${YES}</span></div></li></ul>
-  <a class="b" href="${esc(S.play)}" target="_blank" rel="noopener">Play</a><button class="b alt" data-go="calibrate">Calibrate again</button>
-  <p class="dim small" style="margin:10px 0 0;text-align:center">Play on your phone, tablet, laptop or TV. Sign in there with the same account.</p>`;
+  return dock('Ready to play',`<p class="dim">${c.count<n?`${c.count} of ${n}`:c.count} cameras ready${w?`, connected ${w.type==='wifi'?'to '+esc(w.name):'by cable'}`:''}</p>${errBox(d.error)}${S.facts?.power_low?'<p class="err">The power supply is too weak. Use the one that came with your kit.</p>':''}`,
+    `<button class="mini" data-go="calibrate">${AIM}Calibrate</button><a class="b" href="${esc(S.play)}" target="_blank" rel="noopener">Play</a><button class="mini" data-power="0">${MOON}Sleep</button>`);
 }
 
 /* ---------- settings */
@@ -297,20 +312,22 @@ function settingsView(){
   if(view==='set-autodarts')return sub('Autodarts',`<div class="card"><h2>Version ${esc(f.autodarts||'unknown')}</h2><p class="dim">The software that scores your darts.</p>${status('Autodarts update')||`<div class="acts"><button class="b alt sm" data-do="autodarts-update" ${j.running?'disabled':''}>Update now</button></div>`}
   ${toggle('auto',f.auto,'Automatic updates','New versions install by themselves, but never during a game.')}</div>
   <div class="card"><h2>Restart Autodarts</h2><p class="dim">Try this if scoring stops. It\u2019s quicker than restarting the whole board.</p><div class="acts"><button class="b alt sm" data-do="autodarts-restart">Restart Autodarts</button></div></div>`);
-  if(view==='set-power')return sub('Restart or turn off',`<div class="card"><h2>Restart</h2><p class="dim">Fixes most problems. It takes about a minute.</p><div class="acts"><button class="b sm" data-do="restart">Restart</button></div></div>
-  <div class="card"><h2>Turn off</h2><p class="dim">Before you unplug it for a while.</p><div class="acts"><button class="b alt sm" data-do="off">Turn off</button></div></div>`);
+  if(view==='set-power')return sub('Power',`<div class="card"><h2>Sleep</h2><p class="dim">${S.power?.asleep?'Your board is asleep.':'Turns off the cameras. It wakes up when you tap Wake up, or start a game in Autodarts.'}</p><div class="acts"><button class="b sm" data-power="${S.power?.asleep?1:0}">${S.power?.asleep?'Wake up':'Sleep now'}</button></div>
+  ${toggle('auto-sleep',f.auto_sleep,'Sleep by itself','After an hour without a dart. Never during a game.')}</div>
+  <div class="card"><h2>Restart</h2><p class="dim">Fixes most problems. It takes about a minute.</p><div class="acts"><button class="b alt sm" data-do="restart">Restart</button></div></div>
+  <div class="card"><h2>Turn off completely</h2><p class="dim" style="margin:0">Put it to sleep, then switch it off at the wall. Switch the wall back on to start it again.</p></div>`);
   if(view==='set-help')return sub('Help',`${canAdd()?'<div class="card"><h2>Add to home screen</h2><p class="dim">Open this page like an app, without typing the address.</p><div class="acts"><button class="b alt sm" data-add>Show me how</button></div></div>':''}<div class="card"><h2>Something not working?</h2><p class="dim">Try a restart first.</p><div class="acts"><button class="b alt sm" data-do="restart">Restart</button></div></div>
   <div class="card"><h2>Still stuck?</h2><p class="dim">Download the report and send it to us. It has no passwords in it.</p><div class="acts"><a class="b sm" target="_blank" rel="noopener" href="${esc(S.help)}">Get help</a><a class="b alt sm" href="/report">Download report</a></div></div>`);
   if(view==='set-more')return sub('More',`<div class="card"><h2>About this board</h2><dl class="about">${S.links.map(l=>`<dt>IP address${S.links.length>1?l.type==='wifi'?' (Wi-Fi)':' (cable)':''}</dt><dd>${esc(l.ip||'Not known yet')}</dd>`).join('')}<dt>Web address</dt><dd>${esc(S.host)}</dd><dt>Unit</dt><dd>${esc(S.id)}</dd><dt>Version</dt><dd>${vname(S.version)}</dd><dt>Hardware</dt><dd>${esc(f.model)}</dd><dt>Temperature</dt><dd>${f.temp}\u00b0C</dd><dt>Memory used</dt><dd>${f.mem}%</dd><dt>Free space</dt><dd>${f.disk_free} GB</dd><dt>Time zone</dt><dd>${esc(f.tz)}</dd></dl></div>
   <div class="card">${f.can_update?toggle('beta',f.beta,'Beta versions','Get new versions early, before they\u2019re finished. They can have problems.'):''}${toggle('ssh',f.ssh,'Remote login (SSH)','Only turn it on if we ask you to.')}</div>
   <div class="card"><h2>System update</h2><p class="dim">Security fixes for the board itself. It never touches the parts the board needs to start.</p>${status('System update')||`<div class="acts"><button class="b alt sm" data-do="system-update" ${j.running?'disabled':''}>Update system</button></div>`}</div>
   <div class="card"><h2>Factory reset</h2><p class="dim">Clears the Wi-Fi, account and calibration. Use this if you sell the kit or give it away.</p><div class="acts"><button class="b red sm" data-do="reset">Factory reset</button></div></div>`);
-  const state=!d.running?'Starting up':c?.gone?'A camera is unplugged':c&&c.count<3?'Cameras need checking':f.power_low?'Power supply is too weak':!d.calibrated?'Needs calibrating':'Working normally';
+  const state=S.power?.asleep?'Asleep':!d.running?'Starting up':c?.gone?'A camera is unplugged':c&&c.count<3?'Cameras need checking':f.power_low?'Power supply is too weak':!d.calibrated?'Needs calibrating':'Working normally';
   const jobs=n=>j.name===n?j.running?'Updating':'Finished':'';
-  return `<h1>Settings</h1><div class="card hero"><h2>${esc(d.board_name||'Your board')}</h2><p>${state}</p><img src="${src(`kit${kitN()}-on`)}" alt=""></div>
+  return `<h1>Settings</h1><div class="card hero"><h2>${esc(d.board_name||'Your board')}</h2><p>${state}${d.user?`<br>Signed in as ${esc(d.user)}`:''}</p><img src="${src(`kit${kitN()}-on`)}" alt=""></div>
   ${menuCard(item('set-wifi','Wi-Fi',e?'Cable':w?esc(w.name):'Not connected'),item('set-cameras','Cameras',c?c.count+' connected':''))}
   ${menuCard(item('set-update','Board update',(u.installing?'Updating':u.available?'Update ready':u.error?'Couldn\u2019t check':u.age==null?'':'Up to date')),item('set-autodarts','Autodarts',jobs('Autodarts update')||(f.autodarts?'Version '+esc(f.autodarts):'')))}
-  ${menuCard(item('set-power','Restart or turn off'),item('set-help','Help'),item('set-more','More',jobs('System update')))}`;
+  ${menuCard(item('set-power','Power',S.power?.asleep?'Asleep':''),item('set-help','Help'),item('set-more','More',jobs('System update')))}`;
 }
 const DOING={'system-update':'Starting','autodarts-update':'Starting','autodarts-restart':'Restarting','job-clear':'OK',restart:'Restarting',off:'Turning off',reset:'Resetting'};
 const ASK={
@@ -365,6 +382,8 @@ app.addEventListener('click',async e=>{
   const b=e.target.closest('button');if(!b||b.type==='submit'&&b.form)return;const d=b.dataset;
   if(d.go)return go(d.go);
   if(d.kit){const back=view==='kit'&&S.mode!=='hotspot';S.kit=+d.kit;go(back?'set-cameras':S.mode==='hotspot'?'wifi':'home');return send('/api/kit',{cameras:+d.kit})}
+  if(d.power){const on=d.power==='1';if(!on&&S.darts?.playing&&!await ask({t:'Go to sleep now?',p:'It looks like someone is playing. The cameras stop scoring.',y:'Sleep'}))return;
+    S.power={asleep:!on,phase:on?'waking':'sleeping'};go('home');return send('/api/power',{on})}
   if('wifi' in d){go('wifi');if(!S.networks.length)scan();return}
   if('scan' in d){b.disabled=true;b.textContent='Looking\u2026';return scan()}
   if(d.net){pick=d.net==='other'?null:S.networks[+d.net];return go('join')}
@@ -421,7 +440,7 @@ async function poll(now){
       welcome();render();drawBanner();
     }catch{if(view==='next'){joining.gone=joining.seen=true;seek()}fails++;drawBanner();if(!S||!updating&&fails>3&&view==='home'){app.innerHTML=wait('Looking for your board','Check that it\u2019s plugged in and your phone is on the same Wi-Fi.');scene='lost';drawArt();last=''}}
   }
-  timer=setTimeout(poll,view==='next'?2000:signing||S?.darts?.running&&!S.darts.board?1000:3000);
+  timer=setTimeout(poll,view==='next'?2000:signing||S?.power?.phase||S?.darts?.running&&!S.darts.board?1000:3000);
 }
 /* first time on the home Wi-Fi: say so */
 function welcome(){try{const w=S.links.find(x=>x.type==='wifi');if(S.mode!=='online'||!w||sessionStorage.getItem('dc-hi'))return;sessionStorage.setItem('dc-hi',1);if(S.darts&&!S.darts.calibrated&&!S.darts.board&&view==='home')say('Connected to '+w.name+'.')}catch{}}
