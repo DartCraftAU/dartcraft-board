@@ -3,12 +3,15 @@
 It only looks. Nothing is changed or restarted, except that a sleeping board is woken for its cameras and put back to sleep.
 """
 import http.client, os, re, socket, statistics, threading, time
-import urllib.request
+import urllib.parse, urllib.request
 
 import darts, network
 from common import CAMERAS, HERE, PRODUCT, log, nap, read, run, unit_id
 
-PLAY = os.environ.get("DC_PLAY", "play.autodarts.com")              # where the darts go
+PLAY = os.environ.get("DC_PLAY", "play.autodarts.com")              # the web page. A server near the home may answer for it
+# The way a dart goes: from the board to the first, and from the second to the player's screen. Taken from what other Autodarts
+# tools use, as Autodarts doesn't publish it. Timed from Perth on 28 December 2026: 276 and 281 ms, and 15 for the web page. If these ever move, the delay shows as not measured, never as a fault
+ROUTE = os.environ.get("DC_ROUTE", "https://boards.ws.autodarts.com/ https://play.ws.autodarts.com/ms/v0/subscribe").split()
 # The list a system update downloads too, on servers close to most homes. Upload isn't measured: that needs a server of our own
 SPEEDTEST = os.environ.get("DC_SPEEDTEST", "https://deb.debian.org/debian/dists/stable/main/binary-arm64/Packages.xz")
 LONGEST = 6             # seconds: a slow line isn't kept busy for long
@@ -16,7 +19,9 @@ LONGEST = 6             # seconds: a slow line isn't kept busy for long
 # What counts as good. First guesses: change them here once a few real kits have been measured
 WEAK_SIGNAL = -70       # dBm, closer to 0 is stronger
 SLOW_ROUTER = 60        # ms
-SLOW_AUTODARTS = 250    # ms
+SLOW_AUTODARTS = 400    # ms there and back. The servers are in Germany, so about 280 is normal in Australia
+UNSTEADY = 60           # ms from one answer to the next, on average
+SLOW_NEAR = 300         # ms to the first server on the way
 LOST = 0.15             # share of tries without an answer
 SLOW_DOWN = 5           # Mbit a second
 SLOW_CAMERA = 0.8       # share of the speed Autodarts asks for
@@ -56,6 +61,36 @@ def answer_times(host, port, n):
     return (statistics.median(good) if good else None), 1 - len(good) / n
 
 
+def round_trips(url, n):
+    """How long Autodarts itself takes to answer, there and back, in ms, and how much that jumps about. None: not measured.
+
+    A server close by may pick up the call and pass it on, so the time to connect says little. The time to a real answer does."""
+    to = urllib.parse.urlsplit(url)
+    kind = http.client.HTTPSConnection if to.scheme == "https" else http.client.HTTPConnection
+    line, got = kind(to.netloc, timeout=4), []
+    try:
+        for _ in range(n):
+            try:
+                if line.sock is None:
+                    line.connect()
+                began = time.monotonic()
+                line.request("GET", to.path or "/", headers={"User-Agent": "dartcraft-board", "Cache-Control": "no-cache"})
+                back = line.getresponse()
+                took = (time.monotonic() - began) * 1000
+                back.read()
+                if back.status < 500:       # "not signed in" or "not found" is an answer too
+                    got.append(took)
+            except (OSError, http.client.HTTPException):
+                line.close()
+                if not got:                 # it won't start answering now
+                    break
+            nap(0.2)
+    finally:
+        line.close()
+    jumps = [abs(b - a) for a, b in zip(got, got[1:])]
+    return (statistics.median(got) if got else None), (statistics.mean(jumps) if jumps else 0)
+
+
 def router():
     m = re.search(r"^default via (\S+)", run("ip", "-4", "route", "show", "default", timeout=5)[1], re.M)
     return m.group(1) if m else None
@@ -86,7 +121,7 @@ class Check:
     def __init__(self, net, d, care):
         self.net, self.darts, self.care = net, d, care
         self.running, self.step, self.items, self.at = False, "", [], 0.0
-        self.unit = unit_id()
+        self.unit, self.route = unit_id(), {}
         self.lock = threading.Lock()
 
     def start(self):
@@ -151,12 +186,22 @@ class Check:
         return out
 
     def internet(self):
-        ms, lost = answer_times(PLAY, 443, 15)
-        if ms is None:
+        near, lost = answer_times(PLAY, 443, 15)
+        self.route = {}
+        if near is None:
             return [item("Reaching Autodarts", False, "No answer",
                          "Check that other devices in your home are online, then restart your router. If they are fine, Autodarts may be down for now.")]
-        out = [item("Reaching Autodarts", ms <= SLOW_AUTODARTS and lost <= LOST, f"{ms:.0f} ms" + (f", {lost:.0%} lost" if lost else ""),
-                    "Darts can take longer to show up. Pause big downloads and streaming at home, then check again. If it stays like this, restart your router.")]
+        trips = {urllib.parse.urlsplit(u).hostname: round_trips(u, 12) for u in ROUTE}
+        self.route = {PLAY + " (nearest server)": near, **{k: v[0] for k, v in trips.items()}}
+        ms = max((v for v, _ in trips.values() if v is not None), default=None)
+        jumpy = max(j for _, j in trips.values()) > UNSTEADY
+        gaps = (", unsteady" if jumpy else "") + (f", {lost:.0%} lost" if lost else "")
+        home = near > SLOW_NEAR or lost > LOST or jumpy      # slow before it has gone far
+        out = [item("Reaching Autodarts", False if lost > LOST or jumpy else None if ms is None else ms <= SLOW_AUTODARTS,
+                    ("Delay couldn\u2019t be measured" if ms is None else f"{ms:.0f} ms") + gaps,
+                    "Darts can take longer to show up. " +
+                    ("Pause big downloads and streaming at home, then check again. If it stays like this, restart your router." if home else
+                     "Your own internet answers quickly, so the delay is further away. Try again later."))]
         self.step = "Checking the internet speed"
         v = download()
         out.append(item("Internet speed", None, "Couldn\u2019t be measured") if v is None else
@@ -227,5 +272,8 @@ class Check:
         lines = [f"{PRODUCT}, unit {self.unit}", f"Checked {time.strftime('%Y-%m-%d %H:%M', time.localtime(self.at))}",
                  f"Software {read(os.path.join(HERE, 'VERSION')).strip()}, Autodarts {f.get('autodarts') or 'unknown'}", f"{f.get('model') or ''}", ""]
         mark = {True: "Good", False: "NEEDS ATTENTION", None: "Not measured"}
-        return "\n".join(lines + [f"{i['name']}: {i['value']} - {mark[i['ok']]}" for i in self.items])
+        lines += [f"{i['name']}: {i['value']} - {mark[i['ok']]}" for i in self.items]
+        if self.route:
+            lines += ["", "Autodarts delay: " + ", ".join(f"{k} {'?' if v is None else f'{v:.0f} ms'}" for k, v in self.route.items())]
+        return "\n".join(lines)
 
