@@ -10,7 +10,7 @@ so dimming means switching it 125 times a second, and that has to stay even whil
 import fcntl, glob, math, os, select, struct, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from common import SPEED, STATE, log, read_json
+from common import CAMERAS, SPEED, STATE, log, read_json
 
 DEV = os.environ.get("DC_DEV", "/dev")
 # Name of the pin chip: which line is on pin 7 (button), 18 (light in the button) and 37 (light ring switch)
@@ -142,9 +142,9 @@ def shine(path, line):
 
 
 class Button:
-    def __init__(self, net, darts, care, internet, kit):
-        """internet and kit are questions to ask: is there internet, and how many cameras belong to this kit."""
-        self.net, self.darts, self.care, self.internet, self.kit = net, darts, care, internet, kit
+    def __init__(self, net, darts, care, internet):
+        """internet is a question to ask: is there any?"""
+        self.net, self.darts, self.care, self.internet = net, darts, care, internet
         self.button = self.light = self.ring = None
         self.light_pin, self.light_at, self.told = None, 0.0, None
         self.trouble_since = None
@@ -207,7 +207,7 @@ class Button:
         s, c = d.last_state, d.last_cams
         if not (s.get("signed_in") and s.get("board") and s.get("calibrated")):
             return "setup"
-        if c and (c["gone"] or len(c["ids"]) < max(3, self.kit() or 0)):
+        if c and (c["gone"] or len(c["ids"]) < CAMERAS):
             return "problem"
         return "ready"
 

@@ -4,13 +4,15 @@ import json, os, re, subprocess, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONF = os.environ.get("DC_CONF", "/etc/dartcraft/board.json")
 STATE = os.environ.get("DC_STATE", "/var/lib/dartcraft")
+PRODUCT = "DartCraft Orbit"      # the product's name. The page, the home screen app and new boards all take it from here
+CAMERAS = 4                     # in every kit
 SPEED = float(os.environ.get("DC_SPEED", "1"))          # tests only: shortens every wait
 
 DEFAULTS = {
     "hotspot": "DartCraft-Setup",
     "hotspot_password": "darts1234",
     "hostname": "dartcraft",
-    "board_name": "DartCraft",
+    "board_name": PRODUCT,
     "user": "autodarts",
     "update_url": "",
     "play_url": "https://play.autodarts.com",

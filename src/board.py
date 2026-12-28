@@ -9,16 +9,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import button, care, darts, network
-from common import CFG, HERE, STATE, log, nap, read, read_json, unit_id, write_json
+from common import CFG, HERE, PRODUCT, STATE, log, nap, read, unit_id
 
 PORT = int(os.environ.get("DC_PORT", "80"))
 WWW = os.path.join(HERE, "www")
 VERSION = read(os.path.join(HERE, "VERSION")).strip()
-FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/instrument-sans.woff2": ("instrument-sans.woff2", "font/woff2"),
+FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/instrument-sans.woff2": ("instrument-sans.woff2", "font/woff2"), "/figtree.woff2": ("figtree.woff2", "font/woff2"),
          "/app.webmanifest": ("app.webmanifest", "application/manifest+json"),
          **{f"/{n}.png": (n + ".png", "image/png") for n in ("icon-180", "icon-192", "icon-512")},
-         **{f"/{n}.webp": (n + ".webp", "image/webp") for n in ("kit3-on", "kit3-off", "kit4-on", "kit4-off", "cable")}}
-KITFILE = os.path.join(STATE, "kit.json")       # which kit the customer said they have: 3 or 4 cameras
+         **{f"/{n}.webp": (n + ".webp", "image/webp") for n in ("kit-on", "kit-off", "cable")}}
+NAMED = ("index.html", "app.webmanifest")       # these say {{product}} and {{short}} where the name goes
 
 
 class Board:
@@ -30,7 +30,7 @@ class Board:
         self.darts.service = care.autodarts_service
         self.id = unit_id()
         self.internet = None
-        self.button = button.Button(self.net, self.darts, self.care, lambda: self.internet, lambda: read_json(KITFILE).get("cameras"))
+        self.button = button.Button(self.net, self.darts, self.care, lambda: self.internet)
         self.last_view = 0.0
         self.lock = threading.Lock()
         self.cache, self.cache_at = {}, 0.0
@@ -46,8 +46,7 @@ class Board:
             nets = [{"type": d["type"], "ip": network.ip_of(d["dev"]), "name": re.sub(r"^Wi-Fi ", "", d["con"])} for d in network.links()]
             s = {"id": self.id, "version": VERSION, "host": CFG["hostname"] + ".local", "hotspot": CFG["hotspot"],
                  "play": CFG["play_url"], "help": CFG["help_url"], "mode": n.mode, "links": nets, "networks": n.networks,
-                 "error": n.error, "target": n.target, "internet": self.internet, "note": self.darts.cam_note,
-                 "kit": read_json(KITFILE).get("cameras")}
+                 "error": n.error, "target": n.target, "internet": self.internet, "note": self.darts.cam_note}
             if n.mode == "hotspot":
                 s["hotspot_password"] = CFG["hotspot_password"]     # for "join it again": whoever sees this is already on it
             else:
@@ -130,7 +129,10 @@ class Handler(BaseHTTPRequestHandler):
     def file(self, name, ctype, **headers):
         try:
             with open(os.path.join(WWW, name), "rb") as f:
-                self.send(200, f.read(), ctype, **headers)
+                body = f.read()
+            if name in NAMED:
+                body = body.replace(b"{{product}}", PRODUCT.encode()).replace(b"{{short}}", PRODUCT.split()[-1].encode())
+            self.send(200, body, ctype, **headers)
         except OSError:
             self.send(404)
 
@@ -180,13 +182,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(409, {"error": "Already connecting. Please wait a moment."})
             b.net.error, b.net.request = None, req
             return self.send(200, {})
-        if path == "/api/kit":
-            if body.get("cameras") not in (3, 4):
-                return self.send(400, {"error": "Please choose your kit."})
-            write_json(KITFILE, {"cameras": int(body["cameras"])})
-            b.fresh()
-            return self.send(200, {})
-        if b.net.mode == "hotspot":     # a stranger on the hotspot can choose the kit, set up Wi-Fi and nothing else
+        if b.net.mode == "hotspot":     # a stranger on the hotspot can set up Wi-Fi and nothing else
             return self.send(403, {"error": "Connect to Wi-Fi first."})
         if path == "/api/scan":
             dev = network.wifi_dev()

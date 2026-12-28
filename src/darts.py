@@ -2,7 +2,7 @@
 import json, os, threading, time
 import urllib.error, urllib.request
 
-from common import CFG, SPEED, STATE, log, nap, read_json, write_json
+from common import CAMERAS, CFG, SPEED, STATE, log, nap, read_json, write_json
 
 API = os.environ.get("DC_AUTODARTS", "http://127.0.0.1:3180")
 CAMFILE = os.path.join(STATE, "cameras.json")
@@ -294,11 +294,11 @@ class Darts:
     def needs_choosing(self, info):
         """A choice made by hand stays, and an unplugged camera keeps its place, so pushing a loose cable
         back in just works. Only step in when something plugged in ought to be used and isn't."""
-        if not info["real"] or len(info["real"]) > 4:
+        if not info["real"] or len(info["real"]) > CAMERAS:
             return False
         unused = set(info["real"]) - set(info["ids"])
         plugged = read_json(CAMFILE).get("plugged")
-        return bool(info["junk"] or (unused and (len(info["ids"]) < 3 or info["gone"] or (plugged and plugged != info["real"]))))
+        return bool(info["junk"] or (unused and (len(info["ids"]) < 3 or info["gone"] or plugged != info["real"])))
 
     def choose(self, info):
         """Select every real camera. Cameras that were right keep their place."""
@@ -390,7 +390,7 @@ class Darts:
         try:
             self.error = ""
             if not info or len(info["ids"]) < 3:
-                self.error = self.cam_note or "At least 3 cameras are needed. Check the camera cables, then try again."
+                self.error = self.cam_note or "Not every camera was found. Check the camera cables, then try again."
                 return
             self.busy = "Calibrating. Keep clear of the board"
             first = not obj(obj(api("GET", "/api/system")[1]).get("status")).get("calibrated")

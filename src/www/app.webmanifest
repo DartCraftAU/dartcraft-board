@@ -1,6 +1,6 @@
 {
- "name": "DartCraft",
- "short_name": "DartCraft",
+ "name": "{{product}}",
+ "short_name": "{{short}}",
  "id": "/",
  "start_url": "/",
  "scope": "/",

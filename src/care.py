@@ -2,7 +2,7 @@
 import fcntl, glob, os, pwd, re, shutil, struct, subprocess, threading, time
 
 import button, darts
-from common import CFG, HERE, STATE, log, nap, read, read_json, run, write_json
+from common import CFG, HERE, PRODUCT, STATE, log, nap, read, read_json, run, write_json
 
 INSTALLER = "https://autodarts.sh"
 UPDATER = os.path.join(HERE, "system", "dartcraft-update")
@@ -153,7 +153,7 @@ class Care:
     def report(self):
         """One text file a customer can send for help. No passwords and no account keys."""
         uid = str(account().pw_uid) if account() else "0"
-        parts = [("Board", f"{CFG['hostname']}  software {read(HERE + '/VERSION').strip()}  Autodarts {self.version}\n"
+        parts = [("Board", f"{PRODUCT}  {CFG['hostname']}  software {read(HERE + '/VERSION').strip()}  Autodarts {self.version}\n"
                            f"{read('/proc/device-tree/model').strip(chr(0))}\n{run('uptime')[1]}"),
                  ("Network", run("nmcli", "-f", "DEVICE,TYPE,STATE", "device")[1]),
                  ("USB", run("lsusb")[1]),

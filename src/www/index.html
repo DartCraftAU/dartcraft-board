@@ -1,18 +1,20 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#eceef0"><meta name="apple-mobile-web-app-title" content="DartCraft">
+<meta name="theme-color" content="#eceef0"><meta name="apple-mobile-web-app-title" content="{{short}}">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="manifest" href="/app.webmanifest"><link rel="apple-touch-icon" href="/icon-180.png"><link rel="icon" href="/icon-192.png">
-<title>DartCraft</title>
+<title>{{product}}</title>
 <style>
 /* Instrument Sans, SIL Open Font License 1.1, github.com/Instrument/instrument-sans */
+@font-face{font-family:Figtree;src:url(/figtree.woff2) format("woff2");font-weight:300 900;font-display:block}
 @font-face{font-family:Instrument;src:url(/instrument-sans.woff2) format("woff2");font-weight:400 700;font-display:swap}
 :root{--ink:#111417;--dim:#525a62;--line:#e4e7ea;--bg:#eceef0;--red:#b4232a;--green:#0f7146}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 Instrument,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;-webkit-tap-highlight-color:transparent}
 header{position:relative;z-index:5;padding:env(safe-area-inset-top) 0 0;flex:none}
 header div{height:68px;padding:8px 24px 0;display:flex;justify-content:space-between;align-items:center}
+.prod{font:500 23.5px/17px Figtree,system-ui,sans-serif;letter-spacing:.01em;text-transform:uppercase;transform:skewX(-14deg);margin:0 auto 0 11px;color:var(--dim)}
 .mark{display:block;height:17px;width:auto;flex:none;fill:currentColor}   /* the wordmark from dartcraft.com.au: Figtree bold, slanted, in capitals */
 #menu{width:44px;height:44px;margin-right:-6px;padding:10px;border:0;border-radius:50%;background:#fff;color:inherit;cursor:pointer}#menu svg{display:block}
 #wrap{flex:1;display:flex;flex-direction:column;position:relative}
@@ -22,10 +24,7 @@ header div{height:68px;padding:8px 24px 0;display:flex;justify-content:space-bet
 .kit.fit{--w:min(104vw,420px);--w:min(104cqw,700px,calc((100cqh - 84px)*1.1));top:calc(56px + (100% - 84px - var(--w))/2)}
 .cable,.cable img{position:absolute;inset:0}.cable img{object-fit:cover;object-position:42% 45%}
 .turn{animation:s 2s linear infinite}
-.pick #art{display:none}.pick main{background:none;flex:1;padding-top:12px;max-width:640px;margin:0 auto}
-.kits{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:22px 0 14px}
-.kits button{font:inherit;color:inherit;background:#fff;border:2px solid transparent;border-radius:20px;padding:12px 8px 16px;cursor:pointer;text-align:center}.kits button[aria-pressed=true]{border-color:var(--ink)}
-.kits img{display:block;width:100%;aspect-ratio:1;margin-bottom:8px}.kits b{display:block;font-size:19px}.kits small{font-size:15px;color:var(--dim)}
+
 main{background:#fff;border-radius:28px 28px 0 0;padding:28px 24px max(24px,env(safe-area-inset-bottom));position:relative;flex:none;width:100%}
 .short #art{flex:none;height:230px}.short main{flex:1}
 h1{font-size:30px;line-height:1.15;font-weight:600;letter-spacing:-.025em;margin:0 0 8px;text-wrap:balance;overflow-wrap:anywhere}
@@ -89,12 +88,12 @@ dialog::backdrop{background:rgba(17,20,23,.5)}dialog form{padding:26px 22px 14px
 #banner{position:relative;z-index:4;width:100%;max-width:600px;margin:0 auto;padding:0 16px;flex:none}#banner:empty{display:none}#banner>div{background:#fff;border-radius:18px;padding:16px 18px;margin:0 0 14px}
 #banner p{margin:0 0 12px}#banner .busy,#banner p:last-child{margin:0}#banner .acts{margin-bottom:-8px}#banner:not(:empty)+#wrap #art{margin-top:0}
 /* tablet, laptop, phone on its side: picture on the left, words on the right */
-@media(min-width:600px) and (orientation:portrait){body:not(.plain):not(.pick) main{padding-left:calc(50% - 240px);padding-right:calc(50% - 240px)}}
+@media(min-width:600px) and (orientation:portrait){body:not(.plain) main{padding-left:calc(50% - 240px);padding-right:calc(50% - 240px)}}
 @media(min-width:600px) and (orientation:landscape){
   body:not(.plain) header{position:absolute;left:0;right:0;top:0}body:not(.plain) #banner:not(:empty){padding-top:76px}
   body:not(.plain) #wrap{flex-direction:row;align-items:center;gap:24px;padding:76px 32px 32px;width:100%;max-width:1160px;margin:0 auto}body:not(.plain) #banner:not(:empty)+#wrap{padding-top:8px}
   #art,.short #art{align-self:flex-start;position:sticky;top:76px;margin:0!important;height:calc(100vh - 108px);flex:1 1 0;min-height:200px}.kit,.kit.fit{--w:min(48vw,560px);--w:min(100cqw,100cqh);top:calc(50% - var(--w)/2)}.cable img{object-fit:contain;-webkit-mask:linear-gradient(90deg,transparent,#000 14%,#000 80%,transparent);mask:linear-gradient(90deg,transparent,#000 14%,#000 80%,transparent)}
-  .pick main{flex:0 1 640px}.kits img{max-height:42vh;object-fit:contain}main,.short main{flex:0 1 460px;border-radius:28px;padding:32px 28px 24px}
+  main,.short main{flex:0 1 460px;border-radius:28px;padding:32px 28px 24px}
   body:not(.plain) header div{padding:8px 32px 0;max-width:1160px;margin:0 auto}dialog{margin:auto}}
 @media(prefers-reduced-motion:no-preference){dialog[open]{animation:pop .2s ease-out}#art>div{animation:in .35s ease-out}}@keyframes pop{from{transform:translateY(20px);opacity:0}}@keyframes in{from{opacity:0}}
 @media(prefers-reduced-motion:reduce){.turn{animation:none}.spin,.switch.wait i:after{animation-duration:4s}.switch i,.switch i:after{transition:none}}
@@ -111,7 +110,7 @@ main a:not(.b):not(.row){color:inherit}#first{animation:in .3s 1.5s both}
 .addapp{display:flex;align-items:center;gap:12px}#banner>.addapp{padding:12px 8px 12px 12px}.addapp img{width:48px;height:48px;border-radius:11px;flex:none}#banner .addapp p{flex:1;margin:0;line-height:1.3;font-size:16px}.addapp .b.sm{margin:0;flex:none;padding:10px 14px}.x{background:none;border:0;width:40px;height:44px;padding:10px;flex:none;color:var(--dim);cursor:pointer}.x svg{width:20px;height:20px;display:block}
 .how{margin:14px 0 20px}.how svg{vertical-align:-5px;margin:0 2px}
 </style></head><body>
-<header><div><svg class="mark" viewBox="76 -712 5704 724" role="img" aria-label="DartCraft"><path d="M76 0 251 -700H475Q582 -700 653.2 -655Q724.5 -610 751.4 -531.5Q778.2 -453 752.5 -350Q727 -248 660.8 -169Q594.5 -90 500.8 -45Q407 0 300 0ZM245 -128H332Q380 -128 425.2 -145Q470.5 -162 508.5 -192Q546.5 -222 573.6 -262.5Q600.8 -303 612.5 -350Q624.2 -397 617.4 -437.5Q610.5 -478 587.5 -508Q564.5 -538 527.8 -555Q491 -572 443 -572H356ZM678 0 1129 -700H1275L1376 0H1231L1209.5 -154H921.5L823 0ZM996.8 -275H1194.8L1159.2 -529ZM1430 0 1605 -700H1865Q1939 -700 1988.8 -671Q2038.5 -642 2057.9 -591.5Q2077.2 -541 2060.5 -474Q2043.2 -405 1993.1 -352.5Q1943 -300 1876.2 -273L1970 0H1815L1734 -248Q1728 -248 1721.5 -248Q1715 -248 1708 -248H1629L1567 0ZM1660.2 -373H1784.2Q1815.2 -373 1843 -386Q1870.8 -399 1891 -422Q1911.2 -445 1918.5 -474Q1929.8 -519 1904.2 -547Q1878.8 -575 1827.8 -575H1710.8ZM2181 0 2324.8 -575H2114.8L2146 -700H2702L2670.8 -575H2461.8L2318 0ZM2893 12Q2791 12 2723.6 -34.5Q2656.2 -81 2631.6 -162.5Q2607 -244 2633.5 -350Q2660 -456 2725.4 -537.5Q2790.8 -619 2880.9 -665.5Q2971 -712 3073 -712Q3145 -712 3200.6 -686.5Q3256.2 -661 3291.4 -615.5Q3326.5 -570 3336.8 -511L3198 -464Q3190.2 -501 3169.1 -528.5Q3148 -556 3115.9 -571.5Q3083.8 -587 3041.8 -587Q2980.8 -587 2925.6 -556.5Q2870.5 -526 2830.8 -473Q2791 -420 2773.5 -350Q2756 -280 2769.6 -226.5Q2783.2 -173 2823.6 -142.5Q2864 -112 2926 -112Q2969 -112 3008.6 -128.5Q3048.2 -145 3083 -174Q3117.8 -203 3144.2 -241L3259.8 -195Q3219.5 -134 3161.2 -87Q3103 -40 3034.5 -14Q2966 12 2893 12ZM3282 0 3457 -700H3717Q3791 -700 3840.8 -671Q3890.5 -642 3909.9 -591.5Q3929.2 -541 3912.5 -474Q3895.2 -405 3845.1 -352.5Q3795 -300 3728.2 -273L3822 0H3667L3586 -248Q3580 -248 3573.5 -248Q3567 -248 3560 -248H3481L3419 0ZM3512.2 -373H3636.2Q3667.2 -373 3695 -386Q3722.8 -399 3743 -422Q3763.2 -445 3770.5 -474Q3781.8 -519 3756.2 -547Q3730.8 -575 3679.8 -575H3562.8ZM3835 0 4286 -700H4432L4533 0H4388L4366.5 -154H4078.5L3980 0ZM4153.8 -275H4351.8L4316.2 -529ZM4587 0 4762 -700H5211L5179.8 -575H4867.8L4825.8 -407H5085.8L5054.5 -282H4794.5L4724 0ZM5259 0 5402.8 -575H5192.8L5224 -700H5780L5748.8 -575H5539.8L5396 0Z"/></svg><button id="menu" hidden></button></div></header>
+<header><div><svg class="mark" viewBox="76 -712 5704 724" role="img" aria-label="DartCraft"><path d="M76 0 251 -700H475Q582 -700 653.2 -655Q724.5 -610 751.4 -531.5Q778.2 -453 752.5 -350Q727 -248 660.8 -169Q594.5 -90 500.8 -45Q407 0 300 0ZM245 -128H332Q380 -128 425.2 -145Q470.5 -162 508.5 -192Q546.5 -222 573.6 -262.5Q600.8 -303 612.5 -350Q624.2 -397 617.4 -437.5Q610.5 -478 587.5 -508Q564.5 -538 527.8 -555Q491 -572 443 -572H356ZM678 0 1129 -700H1275L1376 0H1231L1209.5 -154H921.5L823 0ZM996.8 -275H1194.8L1159.2 -529ZM1430 0 1605 -700H1865Q1939 -700 1988.8 -671Q2038.5 -642 2057.9 -591.5Q2077.2 -541 2060.5 -474Q2043.2 -405 1993.1 -352.5Q1943 -300 1876.2 -273L1970 0H1815L1734 -248Q1728 -248 1721.5 -248Q1715 -248 1708 -248H1629L1567 0ZM1660.2 -373H1784.2Q1815.2 -373 1843 -386Q1870.8 -399 1891 -422Q1911.2 -445 1918.5 -474Q1929.8 -519 1904.2 -547Q1878.8 -575 1827.8 -575H1710.8ZM2181 0 2324.8 -575H2114.8L2146 -700H2702L2670.8 -575H2461.8L2318 0ZM2893 12Q2791 12 2723.6 -34.5Q2656.2 -81 2631.6 -162.5Q2607 -244 2633.5 -350Q2660 -456 2725.4 -537.5Q2790.8 -619 2880.9 -665.5Q2971 -712 3073 -712Q3145 -712 3200.6 -686.5Q3256.2 -661 3291.4 -615.5Q3326.5 -570 3336.8 -511L3198 -464Q3190.2 -501 3169.1 -528.5Q3148 -556 3115.9 -571.5Q3083.8 -587 3041.8 -587Q2980.8 -587 2925.6 -556.5Q2870.5 -526 2830.8 -473Q2791 -420 2773.5 -350Q2756 -280 2769.6 -226.5Q2783.2 -173 2823.6 -142.5Q2864 -112 2926 -112Q2969 -112 3008.6 -128.5Q3048.2 -145 3083 -174Q3117.8 -203 3144.2 -241L3259.8 -195Q3219.5 -134 3161.2 -87Q3103 -40 3034.5 -14Q2966 12 2893 12ZM3282 0 3457 -700H3717Q3791 -700 3840.8 -671Q3890.5 -642 3909.9 -591.5Q3929.2 -541 3912.5 -474Q3895.2 -405 3845.1 -352.5Q3795 -300 3728.2 -273L3822 0H3667L3586 -248Q3580 -248 3573.5 -248Q3567 -248 3560 -248H3481L3419 0ZM3512.2 -373H3636.2Q3667.2 -373 3695 -386Q3722.8 -399 3743 -422Q3763.2 -445 3770.5 -474Q3781.8 -519 3756.2 -547Q3730.8 -575 3679.8 -575H3562.8ZM3835 0 4286 -700H4432L4533 0H4388L4366.5 -154H4078.5L3980 0ZM4153.8 -275H4351.8L4316.2 -529ZM4587 0 4762 -700H5211L5179.8 -575H4867.8L4825.8 -407H5085.8L5054.5 -282H4794.5L4724 0ZM5259 0 5402.8 -575H5192.8L5224 -700H5780L5748.8 -575H5539.8L5396 0Z"/></svg><b class="prod">{{short}}</b><button id="menu" hidden></button></div></header>
 <div id="banner" role="status"></div><div id="wrap"><div id="art" aria-hidden="true"></div><main id="app"><h1 id="first">Looking for your board</h1></main></div><div id="say" role="status"></div><dialog id="ask" aria-labelledby="askt"></dialog>
 <script>
 const app=document.getElementById('app'),menu=document.getElementById('menu'),sayBox=document.getElementById('say'),art=document.getElementById('art');
@@ -137,23 +136,21 @@ function go(v){view=v;last='';note='';render();drawBanner();scrollTo(0,0)}
 function touch(){if(Date.now()-touched>15000){touched=Date.now();post('/api/touch').catch(()=>{})}}
 document.addEventListener('input',touch);document.addEventListener('click',touch);
 /* ---------- the pictures: renders of the real kit, loaded once at the start so they still show while the phone changes Wi-Fi */
-const seen=()=>S?.cams?S.cams.count+S.cams.gone:0,kitN=()=>seen()===4?4:S?.kit||3;
-/* the setup guide already asked which kit it is and passes the answer along: http://192.168.4.1/?kit=4 */
-let told=+(/[?&]kit=([34])\b/.exec(location.search)||[])[1]||0;const guided=!!told;
-function tellKit(){if(!told)return;if(S.kit===told||S.kit&&S.mode!=='hotspot'){told=0;try{history.replaceState(null,'','/')}catch{}return}S.kit=told;post('/api/kit',{cameras:told}).catch(()=>{})}
+const N=4;       /* cameras in every kit */
+/* the setup guide adds ?kit=4 to the address. There is only one kit now, so just tidy it away */
+if(/[?&]kit=/.test(location.search))try{history.replaceState(null,'','/')}catch{}
 const src=n=>`/${n}.webp?v=${encodeURIComponent(S?.version||'')}`,pics={};
 const pic=n=>{if(!pics[n]){const i=pics[n]=new Image();i.alt='';i.decoding='async';i.src=src(n)}return pics[n]};
 const at=(r,a)=>`${(r*Math.cos(a*Math.PI/180)).toFixed(1)} ${(r*Math.sin(a*Math.PI/180)).toFixed(1)}`;
-const beams=n=>`<svg viewBox="-500 -500 1000 1000">${(n===4?[-135,-45,45,135]:[0,120,240]).map(a=>`<path d="M${at(452,a)}L${at(192,a+113)}A192 192 0 0 1 ${at(192,a-113)}Z" fill="#fff" fill-opacity=".17"/>`).join('')}</svg>`;
+const beams=`<svg viewBox="-500 -500 1000 1000">${[-135,-45,45,135].map(a=>`<path d="M${at(452,a)}L${at(192,a+113)}A192 192 0 0 1 ${at(192,a-113)}Z" fill="#fff" fill-opacity=".17"/>`).join('')}</svg>`;
 const TURN='<svg class="turn" viewBox="-500 -500 1000 1000" fill="none" stroke="#fff" stroke-linecap="round"><circle r="401" stroke-width="26" stroke-opacity=".25" stroke-dasharray="560 1960"/><circle r="401" stroke-width="11" stroke-dasharray="560 1960"/></svg>';
 function drawArt(){
   if(!S)return;
-  const n=kitN(),key=[scene,n].join();
-  if(key===drawn)return;drawn=key;
-  for(const x of ['kit3-on','kit4-on','cable','kit3-off','kit4-off'])pic(x);
+  if(scene===drawn)return;drawn=scene;
+  for(const x of ['kit-on','cable','kit-off'])pic(x);
   const box=document.createElement('div');
   if(scene==='plug'){box.className='cable';box.append(pic('cable'))}
-  else{const off=scene==='wait'||scene==='lost';box.className='kit'+(off||scene==='aim'?' fit':'');box.innerHTML=scene==='wait'?TURN:scene==='aim'?beams(n):'';box.prepend(pic(`kit${n}-${off?'off':'on'}`))}
+  else{const off=scene==='wait'||scene==='lost';box.className='kit'+(off||scene==='aim'?' fit':'');box.innerHTML=scene==='wait'?TURN:scene==='aim'?beams:'';box.prepend(pic(off?'kit-off':'kit-on'))}
   art.replaceChildren(box);
 }
 
@@ -177,8 +174,8 @@ function render(){
   const hot=S.mode==='hotspot';
   menu.hidden=hot||view==='next'||view==='bye';setMenu(inSettings());
   scene='ready';docked=false;
-  const h=view==='next'?nextView():view==='bye'?byeView():view==='kit'||needKit()?kitView():view==='join'?joinView():hot||view==='wifi'?wifiView(hot):inSettings()?settingsView():homeView();
-  document.body.className=scene==='pick'?'pick':inSettings()&&!hot?'plain':view==='join'?'short':docked?'dock':'';drawArt();
+  const h=view==='next'?nextView():view==='bye'?byeView():view==='join'?joinView():hot||view==='wifi'?wifiView(hot):inSettings()?settingsView():homeView();
+  document.body.className=inSettings()&&!hot?'plain':view==='join'?'short':docked?'dock':'';drawArt();
   if(h===last)return;
   const a=document.activeElement;if(last&&a&&a.tagName==='INPUT'&&a.type!=='checkbox'&&app.contains(a)&&view!=='join')return; /* never wipe what someone is typing */
   last=h;app.innerHTML=h;
@@ -190,23 +187,15 @@ function byeView(){
   return note==='reset'?wait('Resetting your board',`In about 2 minutes, join the Wi-Fi <b>${esc(S.hotspot)}</b> to set it up again.`):wait('Restarting','This page comes back by itself in about a minute.');
 }
 
-/* ---------- which kit. Boards that were calibrated before this question existed are never asked: their cameras tell */
-const needKit=()=>S.kit==null&&(S.mode==='hotspot'?!inSettings():view==='home'&&S.darts?.running&&!S.darts.calibrated&&S.mode==='online');
-function kitView(){
-  scene='pick';
-  const change=view==='kit'&&S.mode!=='hotspot',card=(n,t)=>`<button data-kit="${n}" ${S.kit?`aria-pressed="${S.kit===n}"`:''}><img src="${src(`kit${n}-on`)}" alt=""><b>${n} cameras</b><small>${t}</small></button>`;
-  return `<h1>${change?'Which kit do you have?':'How many cameras did you fit?'}</h1><p class="dim" style="margin:0">Your board uses this to check it can see them all.</p><div class="kits">${card(3,'Standard kit')}${card(4,'X range kit')}</div>${change?'<button class="b alt" data-go="set-cameras">Cancel</button>':''}`;
-}
-
 /* ---------- Wi-Fi */
 const signal=n=>{const l=n>66?3:n>33?2:1,o=i=>l>=i?1:.22;return `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#111417" stroke-width="2.4" stroke-linecap="round" role="img" aria-label="${['','Weak','Good','Strong'][l]} signal"><path d="M9 16.5a4.2 4.2 0 0 1 6 0"/><path d="M6 13a8.5 8.5 0 0 1 12 0" stroke-opacity="${o(2)}"/><path d="M3 9.5a12.8 12.8 0 0 1 18 0" stroke-opacity="${o(3)}"/><circle cx="12" cy="19.4" r=".6"/></svg>`};
 function wifiView(hot){
   scene='wifi';
   const rows=S.networks.map((n,i)=>{const bad=n.security==='enterprise'||n.security==='unsupported';
     return `<li><button class="row" data-net="${i}" ${bad?'disabled':''}><span>${esc(n.ssid)}</span><span>${bad?'Not supported':(n.known?'Saved':'')+signal(n.signal)}</span></button></li>`}).join('');
-  return `${hot?steps(1):''}<h1>Choose your home Wi-Fi</h1><p class="dim">Pick the one your phone uses at home.</p>${errBox(S.error)}
+  return `${hot?steps(1):''}<h1>Choose your home Wi-Fi</h1><p class="dim">${hot?'Welcome to {{product}}. ':''}Pick the one your phone uses at home.</p>${errBox(S.error)}
   ${rows?`<ul class="list">${rows}</ul>`:'<p>No networks found yet.</p>'}
-  <button class="b alt" data-net="other">My Wi-Fi isn\u2019t listed</button>${hot?guided?'':'<button class="b alt" data-go="kit">Back</button>':'<button class="b alt" data-scan>Look again</button><button class="b alt" data-go="set-wifi">Cancel</button>'}`;
+  <button class="b alt" data-net="other">My Wi-Fi isn\u2019t listed</button>${hot?'':'<button class="b alt" data-scan>Look again</button><button class="b alt" data-go="set-wifi">Cancel</button>'}`;
 }
 function joinView(){
   scene='wifi';
@@ -260,7 +249,7 @@ function linking(d){
   <button class="b alt" data-unsign ${d.signed_in?'disabled style="visibility:hidden"':''}>I haven\u2019t finished yet</button>`;
 }
 function homeView(){
-  const d=S.darts||{},c=S.cams,n=kitN();
+  const d=S.darts||{},c=S.cams;
   if(S.mode==='connecting')return wait('Connecting to '+esc(S.target));
   if(S.power?.asleep||S.power?.phase)return sleepView();
   if(S.internet===false&&S.links.length&&!d.board)return `${steps(1)}${wait('No internet yet','The board is on your network, but it can\u2019t reach the internet. Check that your router is online.')}<button class="b box" data-go="wifi">Change Wi-Fi</button>`;
@@ -287,11 +276,11 @@ function homeView(){
     return `<h1>${c.gone>1?`${c.gone} cameras`:'A camera'} came unplugged</h1><p class="dim">${c.count} of ${c.count+c.gone} cameras are connected. Push each camera cable firmly into the board. This page moves on by itself.</p>
     <button class="b" data-look>Check again</button>${c.count>2?`<a class="b alt" href="${esc(S.play)}" target="_blank" rel="noopener">Play anyway</a>`:`<a class="b alt" href="${esc(S.help)}" target="_blank" rel="noopener">Get help</a>`}`}
   if(c&&c.plugged>=3&&c.count<3&&!S.note)return steps(3)+wait('Setting up your cameras','This takes about a minute.');
-  if(!c||c.count<3||!d.calibrated&&c.plugged<n){const p=c?.plugged||0;scene='plug';return `${steps(3)}<h1>${!p?'No cameras found':p<n?`Only ${p} of ${n} cameras found`:'Check your cameras'}</h1><p class="dim">Push each camera cable firmly into the board. This page moves on by itself when they\u2019re found.</p>${S.note?`<p>${esc(S.note)}</p>`:''}<button class="b" data-post="/api/cameras">Check again</button>${p===3&&n===4?'<button class="b alt" data-kit="3">I have the 3 camera kit</button>':''}`}
+  if(!c||c.count<3||!d.calibrated&&c.plugged<N){const p=c?.plugged||0;scene='plug';return `${steps(3)}<h1>${!p?'No cameras found':p<N?`Only ${p} of ${N} cameras found`:'Check your cameras'}</h1><p class="dim">Push each camera cable firmly into the board. This page moves on by itself when they\u2019re found.</p>${S.note?`<p>${esc(S.note)}</p>`:''}<button class="b" data-post="/api/cameras">Check again</button>${p===3?`<a class="b alt" href="${esc(S.help)}" target="_blank" rel="noopener">Get help</a>`:''}`}
   if(S.note&&!d.calibrated){scene='plug';return `${steps(3)}<h1>Check your cameras</h1>${errBox(S.note)}<button class="b" data-post="/api/cameras">Check again</button><a class="b alt" target="_blank" href="${camPage()}">See the camera pictures</a>`}
   if(!d.calibrated||view==='calibrate'){scene='aim';return `${view==='calibrate'?'':steps(4)}<h1>Line up the cameras</h1>${errBox(d.error)}<p class="dim">It takes about a minute.</p><ol class="list num end"><li>Take every dart out of the board</li><li>Turn the light ring on</li><li>Stand clear</li></ol><button class="b" data-cal>Calibrate</button>${view==='calibrate'?'<button class="b alt" data-go="home">Cancel</button>':''}`}
   const w=S.links.find(x=>x.type==='ethernet')||S.links.find(x=>x.type==='wifi');
-  return dock('Ready to play',`<p class="dim">${c.count<n?`${c.count} of ${n}`:c.count} cameras ready${w?`, connected ${w.type==='wifi'?'to '+esc(w.name):'by cable'}`:''}</p>${errBox(d.error)}${S.facts?.power_low?'<p class="err">The power supply is too weak. Use the one that came with your kit.</p>':''}`,
+  return dock('Ready to play',`<p class="dim">${c.count<N?`${c.count} of ${N}`:c.count} cameras ready${w?`, connected ${w.type==='wifi'?'to '+esc(w.name):'by cable'}`:''}</p>${errBox(d.error)}${S.facts?.power_low?'<p class="err">The power supply is too weak. Use the one that came with your kit.</p>':''}`,
     `<button class="mini" data-go="calibrate">${AIM}Calibrate</button><a class="b" href="${esc(S.play)}" target="_blank" rel="noopener">Play</a><button class="mini" data-power="0">${MOON}Sleep</button>`);
 }
 
@@ -311,7 +300,6 @@ function settingsView(){
   if(view==='set-wifi')return sub('Wi-Fi',`<div class="card"><h2>${e?'Network cable':w?esc(w.name):'Not connected'}</h2><p class="dim">${e?'Connected with a cable, so Wi-Fi isn\u2019t needed.':w?'Connected.':'Choose your home Wi-Fi to connect.'}</p><div class="acts"><button class="b sm" data-wifi>Change Wi-Fi</button></div></div>
   ${(f.saved||[]).length?`<div class="card"><h2>Saved Wi-Fi</h2><ul class="list end" style="margin-top:10px">${f.saved.map(s=>`<li><div class="row"><span>${esc(s.name.replace(/^Wi-Fi /,''))}</span>${s.active?'<span>In use</span>':`<button class="b alt sm" style="margin:0" data-forget="${esc(s.uuid)}">Forget</button>`}</div></li>`).join('')}</ul></div>`:''}`);
   if(view==='set-cameras')return sub('Cameras',`<div class="card"><h2>${c?`${c.count} connected`:'Autodarts is starting'}</h2><p class="dim">${c?.gone?`${c.gone} unplugged. Push the cable back in. `:''}${c?.size?.[0]?`Picture size ${c.size[0]} \u00d7 ${c.size[1]}.`:''} ${esc(S.note)}</p><div class="acts"><button class="b sm" data-post="/api/cameras">Check cameras</button><a class="b alt sm" target="_blank" href="${camPage()}">Camera pictures</a></div></div>
-  <div class="card"><h2>Your kit</h2><p class="dim">${kitN()===4?'X range kit with 4 cameras.':'Standard kit with 3 cameras.'}</p><div class="acts"><button class="b alt sm" data-go="kit">Change kit</button></div></div>
   ${c?.count>2&&d.board?'<div class="card"><h2>Calibration</h2><p class="dim">Do this again if the scores are off, or if the board or a camera has moved.</p><div class="acts"><button class="b alt sm" data-go="calibrate">Calibrate again</button></div></div>':''}`);
   if(view==='set-update')return sub('Board update',`${f.can_update?`<div class="card"><h2>Version ${vname(S.version)}</h2>
   ${checking?'<p class="busy dim"><span class="spin"></span>Checking for updates</p>':`<p class="dim">${u.installing?'Updating now.':u.available?`Version ${vname(u.latest)} is ready. ${esc(u.notes)}`:u.error?'':u.age==null?'Not checked for updates yet.':`You\u2019re up to date. Checked ${ago(u.age)}.`} ${esc(u.message)}</p>${u.error&&!u.available?errBox('Couldn\u2019t check for updates. '+u.error):''}${u.installing?'':`<div class="acts">${u.available?'<button class="b sm" data-do="update-install">Update now</button>':'<button class="b alt sm" data-do="update-check">Check now</button>'}</div>`}`}
@@ -333,7 +321,7 @@ function settingsView(){
   <div class="card"><h2>Factory reset</h2><p class="dim">Clears the Wi-Fi, account and calibration. Use this if you sell the kit or give it away.</p><div class="acts"><button class="b red sm" data-do="reset">Factory reset</button></div></div>`);
   const state=S.power?.asleep?'Asleep':!d.running?'Starting up':c?.gone?'A camera is unplugged':c&&c.count<3?'Cameras need checking':f.power_low?'Power supply is too weak':!d.calibrated?'Needs calibrating':'Working normally';
   const jobs=n=>j.name===n?j.running?'Updating':'Finished':'';
-  return `<h1>Settings</h1><div class="card hero"><h2>${esc(d.board_name||'Your board')}</h2><p>${state}${d.user?`<br>Signed in as ${esc(d.user)}`:''}</p><img src="${src(`kit${kitN()}-on`)}" alt=""></div>
+  return `<h1>Settings</h1><div class="card hero"><h2>${esc(d.board_name||'{{product}}')}</h2><p>${state}${d.user?`<br>Signed in as ${esc(d.user)}`:''}</p><img src="${src('kit-on')}" alt=""></div>
   ${menuCard(item('set-wifi','Wi-Fi',e?'Cable':w?esc(w.name):'Not connected'),item('set-cameras','Cameras',c?c.count+' connected':''))}
   ${menuCard(item('set-update','Board update',(u.installing?'Updating':u.available?'Update ready':u.error?'Couldn\u2019t check':u.age==null?'':'Up to date')),item('set-autodarts','Autodarts',jobs('Autodarts update')||(f.autodarts?'Version '+esc(f.autodarts):'')))}
   ${menuCard(item('set-power','Power',S.power?.asleep?'Asleep':''),item('set-help','Help'),item('set-more','More',jobs('System update')))}`;
@@ -363,7 +351,7 @@ function howToAdd(){
   const st=apple?[`Tap <b>Share</b> ${SHARE}<span>. Can\u2019t see it? Tap the \u2022\u2022\u2022 button first</span>`,'Scroll down and tap <b>Add to Home Screen</b>','Tap <b>Add</b>']:
     /SamsungBrowser/.test(UA)?[`Tap the menu ${BARS} at the bottom`,'Tap <b>Add page to</b>, then <b>Home screen</b>','Tap <b>Add</b>']:
     [`Tap the menu ${DOTS} at the top`,'Tap <b>Add to home screen</b>','Tap <b>Add</b> or <b>Create shortcut</b>'];
-  box.innerHTML=`<form method="dialog"><h2 id="askt">Add DartCraft to your home screen</h2><ol class="list num how">${st.map(x=>`<li><div>${x}</div></li>`).join('')}</ol><button class="b" value="yes">Got it</button></form>`;
+  box.innerHTML=`<form method="dialog"><h2 id="askt">Add {{product}} to your home screen</h2><ol class="list num how">${st.map(x=>`<li><div>${x}</div></li>`).join('')}</ol><button class="b" value="yes">Got it</button></form>`;
   box.showModal?.();return new Promise(done=>box.showModal?box.addEventListener('close',done,{once:true}):done());
 }
 
@@ -396,7 +384,6 @@ menu.onclick=()=>go(inSettings()?'home':'settings');
 app.addEventListener('click',async e=>{
   const b=e.target.closest('button');if(!b||b.type==='submit'&&b.form)return;const d=b.dataset;
   if(d.go)return go(d.go);
-  if(d.kit){const back=view==='kit'&&S.mode!=='hotspot';S.kit=+d.kit;go(back?'set-cameras':S.mode==='hotspot'?'wifi':'home');return send('/api/kit',{cameras:+d.kit})}
   if(d.power){const on=d.power==='1';if(!on&&S.darts?.playing&&!await ask({t:'Go to sleep now?',p:'It looks like someone is playing. The cameras stop scoring.',y:'Sleep'}))return;
     S.power={asleep:!on,phase:on?'waking':'sleeping'};go('home');return send('/api/power',{on})}
   if('wifi' in d){go('wifi');if(!S.networks.length)scan();return}
@@ -450,7 +437,7 @@ async function poll(now){
       if(!S||S.clock===undefined){post('/api/clock',{now:Date.now(),tz:Intl.DateTimeFormat().resolvedOptions().timeZone}).catch(()=>{})}
       n.clock=1;fails=0;
       if(S&&n.version!==S.version){try{sessionStorage.setItem('dc-new',n.version)}catch{}return location.reload()}   /* the board was updated: get its new page */
-      S=n;tellKit();
+      S=n;
       if(!joining&&view==='home'&&n.mode==='hotspot'&&n.error&&n.target){pick=n.networks.find(x=>x.ssid===n.target)||null;if(pick){joining={ssid:n.target,pick,hot:true};view='join'}}   /* a fresh page after a wrong password */
       if(signing&&n.darts?.signed_in){keepSign(null);signNote='';const w=signWin;signWin=null;if(w)setTimeout(()=>{try{w.close()}catch{}},1200)}   /* brings this page back to the front where the phone allows it */
       if(view==='next'){if(n.mode==='connecting')joining.seen=true;else if(n.error){pick=joining.pick;view='join'}else if(joining.seen&&n.mode==='online')view='home'}
