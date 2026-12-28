@@ -1,14 +1,13 @@
 """Looking after the board: updates, clock, logs, restart, factory reset, status light."""
 import fcntl, glob, os, pwd, re, shutil, struct, subprocess, threading, time
 
-import button
+import button, darts
 from common import CFG, HERE, STATE, log, nap, read, read_json, run, write_json
 
 INSTALLER = "https://autodarts.sh"
 UPDATER = os.path.join(HERE, "system", "dartcraft-update")
 BETA = os.path.join(STATE, "beta")                  # there when beta versions are switched on
 NO_AUTO = os.path.join(STATE, "no-auto-update")     # there when the owner switched automatic board updates off
-NO_AUTO_SLEEP = os.path.join(STATE, "no-auto-sleep")
 SYSTEM_UPDATE = os.path.join(HERE, "system", "system-update")
 
 
@@ -127,7 +126,7 @@ class Care:
             }
             self._slow_at = time.monotonic()
         return {**self._slow, "update": self.update_state(), "can_update": bool(CFG["update_url"]),
-                "auto_board": not os.path.exists(NO_AUTO), "auto_sleep": not os.path.exists(NO_AUTO_SLEEP), "beta": os.path.exists(BETA), "job": self.job.view()}
+                "auto_board": not os.path.exists(NO_AUTO), "auto_sleep": darts.auto_sleep(), "beta": os.path.exists(BETA), "job": self.job.view()}
 
     def update_state(self):
         """Newer DartCraft software? Someone opening the page is also a reason to look, at most every 6 hours."""
@@ -214,12 +213,17 @@ class Care:
                     return run("systemctl", "start", "--no-block", "dartcraft-update.service")[0] == 0, ""
                 run(UPDATER, "check", timeout=90)
             return True, ""
-        if what in ("auto-board", "auto-sleep"):
-            off = NO_AUTO if what == "auto-board" else NO_AUTO_SLEEP
+        if what == "auto-board":
             if not body.get("on"):
-                open(off, "w").close()
-            elif os.path.exists(off):
-                os.remove(off)
+                open(NO_AUTO, "w").close()
+            elif os.path.exists(NO_AUTO):
+                os.remove(NO_AUTO)
+            return True, ""
+        if what == "auto-sleep":
+            minutes = body.get("minutes")
+            if type(minutes) is not int or minutes and minutes not in darts.SLEEP_CHOICES:
+                return False, "Unknown time."
+            darts.set_auto_sleep(minutes)
             return True, ""
         if what == "button-light":
             if body.get("level") not in button.LEVELS:
@@ -272,7 +276,7 @@ class Care:
             shutil.rmtree(d, ignore_errors=True)
         for s in self.net.saved():
             run("nmcli", "connection", "delete", s["uuid"])
-        for f in ("cameras.json", "kit.json", "no-auto-update", "no-auto-sleep", "beta", "button-light.json"):
+        for f in ("cameras.json", "kit.json", "no-auto-update", "no-auto-sleep", "auto-sleep.json", "beta", "button-light.json"):
             if os.path.exists(os.path.join(STATE, f)):
                 os.remove(os.path.join(STATE, f))
         run("systemctl", "disable", "ssh.service", "ssh.socket")

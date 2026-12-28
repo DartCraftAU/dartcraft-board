@@ -210,6 +210,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {})
         if path == "/api/do":
             ok, msg = b.care.act(str(body.get("what") or ""), body)
+            if ok and body.get("what") == "auto-sleep":
+                d.active_at = time.monotonic()      # the new time starts now, not when someone last played
             b.fresh()
             return self.send(200 if ok else 400, {"message": msg} if ok else {"error": msg or "That did not work."})
         self.send(404)

@@ -8,8 +8,9 @@ API = os.environ.get("DC_AUTODARTS", "http://127.0.0.1:3180")
 CAMFILE = os.path.join(STATE, "cameras.json")
 FIRST_CHOICE = (1280, 720)
 ASLEEP = os.path.join(os.environ.get("DC_RUN", "/run"), "dartcraft-asleep")     # outlives an update of this software, but not the power going off
-NO_AUTO_SLEEP = os.path.join(STATE, "no-auto-sleep")    # there when the owner switched "Sleep by itself" off
-NAP_AFTER = 3600 * SPEED    # sleeps by itself when nothing has happened on the board for this long
+NO_AUTO_SLEEP = os.path.join(STATE, "no-auto-sleep")    # there when the owner switched auto sleep off
+SLEEP_AFTER = os.path.join(STATE, "auto-sleep.json")    # the time the owner chose
+SLEEP_CHOICES = (15, 30, 60, 120, 240)                  # minutes without anything happening on the board
 QUIET = 1800 * SPEED        # updates wait until nothing has happened on the board for this long
 
 
@@ -34,6 +35,23 @@ def api(method, path, body=None, timeout=10):
 
 def obj(answer):
     return answer if isinstance(answer, dict) else {}
+
+
+def auto_sleep():
+    """Minutes until the board goes to sleep by itself. 0 means never."""
+    if os.path.exists(NO_AUTO_SLEEP):
+        return 0
+    minutes = read_json(SLEEP_AFTER).get("minutes")
+    return minutes if minutes in SLEEP_CHOICES else 60
+
+
+def set_auto_sleep(minutes):
+    if minutes:
+        write_json(SLEEP_AFTER, {"minutes": minutes})
+        if os.path.exists(NO_AUTO_SLEEP):
+            os.remove(NO_AUTO_SLEEP)
+    else:
+        open(NO_AUTO_SLEEP, "w").close()
 
 
 class Darts:
@@ -151,9 +169,10 @@ class Darts:
         threading.Thread(target=self.wake_up if on else self.sleep, daemon=True).start()
 
     def nap_time(self, s):
-        """An hour without anything happening on a board that is all set up."""
-        return (s["calibrated"] and s["board"] and not self.blind and not os.path.exists(NO_AUTO_SLEEP)
-                and time.monotonic() - self.active_at > NAP_AFTER)
+        """Nothing has happened for the chosen time, on a board that is all set up."""
+        minutes = auto_sleep()
+        return bool(minutes and s["calibrated"] and s["board"] and not self.blind
+                and time.monotonic() - self.active_at > minutes * 60 * SPEED)
 
     def quiet(self):
         """Nobody has played for half an hour. Only then may an update start by itself."""
@@ -433,7 +452,7 @@ class Darts:
                 if self.asleep or self.power:
                     continue
                 if self.nap_time(s):
-                    log("nobody has played for an hour")
+                    log("nobody has played for", auto_sleep(), "minutes")
                     self.sleep()
                     continue
                 cams = self.cameras()       # a new, missing or swapped camera is checked by itself

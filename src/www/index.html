@@ -44,7 +44,13 @@ button{font-family:inherit}
 .steps span{display:flex;gap:5px}.steps i{width:7px;height:7px;border-radius:4px;background:#c3c8cd}.steps i.ok{background:var(--ink)}.steps i.on{width:22px;background:var(--ink)}
 /* lists: networks, checks, settings */
 .list{list-style:none;margin:0 0 10px;padding:0;border-bottom:1px solid var(--line)}.list>li{border-top:1px solid var(--line)}
-.keys>li{padding:9px 0}.levels{display:flex;gap:8px;margin-top:12px}.levels button{flex:1;min-height:48px;border:0;border-radius:14px;background:var(--bg);color:inherit;font:500 16px Instrument,system-ui,sans-serif;cursor:pointer}.levels [aria-pressed=true]{background:var(--ink);color:#fff}.list.end{border-bottom:0;margin-bottom:14px}
+.infohead{display:flex;align-items:center;justify-content:space-between}.infohead h2{margin:0}.info{background:none;border:0;width:44px;height:44px;margin:-10px -10px -8px 0;padding:10px;color:var(--dim);cursor:pointer}.info svg{width:24px;height:24px;display:block}.info+p,.infohead+p{margin-top:4px}
+/* the button itself, doing what its light does. The timing is the same as in button.py */
+.lights{list-style:none;margin:16px 0 20px;padding:0}.lights li{display:flex;align-items:center;gap:16px;padding:10px 0;border-top:1px solid var(--line)}.lights small{display:block;color:var(--dim);font-size:15px}
+.led{flex:none;position:relative;width:46px;height:46px;border-radius:50%;background:#1b1e22}.led:before,.led:after{content:"";position:absolute;inset:8px;border-radius:50%;border:3px solid #3a4047}.led:after{border-color:#4aa3ff;box-shadow:0 0 9px 1px #2f8dff,inset 0 0 6px #2f8dff}
+.led.setup:after{animation:blink 2s step-end infinite}.led.problem:after{animation:blink .4s step-end infinite}.led.busy:after{animation:twice 2s step-end infinite}.led.asleep:after{animation:pulse 5s ease-in-out infinite}
+@keyframes blink{50%{opacity:0}}@keyframes twice{10%{opacity:0}20%{opacity:1}30%,100%{opacity:0}}@keyframes pulse{0%,100%{opacity:.08}50%{opacity:1}}
+.levels{display:flex;gap:8px;margin-top:12px}.levels.three{display:grid;grid-template-columns:repeat(3,1fr)}.levels button{flex:1;min-height:48px;border:0;border-radius:14px;background:var(--bg);color:inherit;font:500 16px Instrument,system-ui,sans-serif;cursor:pointer}.levels [aria-pressed=true]{background:var(--ink);color:#fff}.list.end{border-bottom:0;margin-bottom:14px}
 .row{font:inherit;width:100%;min-height:60px;padding:10px 0;display:flex;align-items:center;gap:12px;text-align:left;background:none;border:0;color:inherit;text-decoration:none;cursor:pointer}
 div.row{cursor:default;min-height:48px;padding:8px 0}.row:disabled{color:#6a727a;cursor:default}
 .row>span:first-child{flex:1;font-weight:500;overflow-wrap:anywhere}.row>span+span{color:var(--dim);display:flex;align-items:center;gap:8px;text-align:right;overflow-wrap:anywhere;max-width:60%}
@@ -295,6 +301,7 @@ const vname=v=>esc(String(v||'').replace(/-beta\.(\d+)$/,' beta $1'));
 const ago=t=>t<90?'just now':t<5400?`${Math.round(t/60)} minutes ago`:t<129600?`${Math.round(t/3600)} hour${Math.round(t/3600)===1?'':'s'} ago`:`${Math.round(t/86400)} days ago`;
 /* progress and result of a long task, shown in place of the button that started it */
 const jobNote=j=>`<div class="note">${j.running?`<p class="busy"><span class="spin"></span>${esc(j.step)}</p><p class="dim small" style="margin:0;overflow-wrap:anywhere">${esc(j.last)}</p>`:`<p>${esc(j.result)}</p>${j.restart?'<button class="b sm" data-do="restart">Restart now</button>':''}<button class="b alt sm" data-do="job-clear">OK</button>`}</div>`;
+const choice=(what,now,list,label)=>`<div class="levels${list.length>4?' three':''}" role="group" aria-label="${label}">${list.map(([v,t])=>`<button data-${what}="${v}" aria-pressed="${now===v}">${t}</button>`).join('')}</div>`;
 const toggle=(what,on,t,p)=>`<button class="switch" role="switch" aria-checked="${!!on}" data-do="${what}" data-on="${on?'':'1'}"><span><b>${t}</b><small>${p}</small></span><i></i></button>`;
 const item=(to,t,v='')=>`<li><button class="row" data-go="${to}"><span>${t}</span>${v?`<span>${v}</span>`:''}${GO}</button></li>`;
 const menuCard=(...x)=>`<div class="card menu"><ul class="list">${x.join('')}</ul></div>`;
@@ -312,9 +319,10 @@ function settingsView(){
   if(view==='set-autodarts')return sub('Autodarts',`<div class="card"><h2>Version ${esc(f.autodarts||'unknown')}</h2><p class="dim">The software that scores your darts.</p>${status('Autodarts update')||`<div class="acts"><button class="b alt sm" data-do="autodarts-update" ${j.running?'disabled':''}>Update now</button></div>`}
   ${toggle('auto',f.auto,'Automatic updates','New versions install by themselves, but never during a game.')}</div>
   <div class="card"><h2>Restart Autodarts</h2><p class="dim">Try this if scoring stops. It\u2019s quicker than restarting the whole board.</p><div class="acts"><button class="b alt sm" data-do="autodarts-restart">Restart Autodarts</button></div></div>`);
-  if(view==='set-power')return sub('Power',`<div class="card"><h2>Sleep</h2><p class="dim">${S.power?.asleep?'Your board is asleep.':S.power?.button?'Turns off the cameras and the light ring. Wake it here, with the button on the computer box, or by starting a game in Autodarts.':'Turns off the cameras. It wakes up when you tap Wake up, or start a game in Autodarts.'}</p><div class="acts"><button class="b sm" data-power="${S.power?.asleep?1:0}">${S.power?.asleep?'Wake up':'Sleep now'}</button></div>
-  ${toggle('auto-sleep',f.auto_sleep,'Sleep by itself','After an hour without a dart. Never during a game.')}</div>
-  ${S.power?.button?'<div class="card"><h2>The button</h2><p class="dim">Press it once to sleep, and once more to wake up. Its light tells you how the board is doing.</p><ul class="list end keys"><li><b>Steady</b><br>Ready to play</li><li><b>Slow blink</b><br>Setup isn\u2019t finished</li><li><b>Fast blink</b><br>Needs a look. This page says what\u2019s wrong</li><li><b>Two short flashes</b><br>Busy, wait a moment</li><li><b>Slow pulse</b><br>Asleep</li></ul><h2>Brightness of its light</h2><p class="dim">The button still works with its light off.</p><div class="levels" role="group" aria-label="Brightness">'+[['off','Off'],['low','Low'],['medium','Medium'],['full','Full']].map(([v,t])=>`<button data-level="${v}" aria-pressed="${S.power.light===v}">${t}</button>`).join('')+'</div></div>':''}
+  if(view==='set-power')return sub('Power',`<div class="card"><h2>Sleep</h2><p class="dim">${S.power?.asleep?'Your board is asleep.':S.power?.button?'Turns off the cameras and the light ring. Wake it here, with the sleep button on the computer box, or by starting a game in Autodarts.':'Turns off the cameras. It wakes up when you tap Wake up, or start a game in Autodarts.'}</p><div class="acts"><button class="b sm" data-power="${S.power?.asleep?1:0}">${S.power?.asleep?'Wake up':'Sleep now'}</button></div>
+</div>
+  <div class="card"><h2>Auto sleep</h2><p class="dim">${f.auto_sleep?'Sleeps after this long without a dart.':'Stays awake until you put it to sleep.'}</p>${choice('nap',f.auto_sleep,[[0,'Off'],[15,'15 min'],[30,'30 min'],[60,'1 hour'],[120,'2 hours'],[240,'4 hours']],'Auto sleep')}</div>
+  ${S.power?.button?`<div class="card"><div class="infohead"><h2>Sleep button</h2><button class="info" data-lights aria-label="What the light means" title="What the light means">${INFO}</button></div><p class="dim">Press it to sleep, and again to wake up.</p><h2>Light brightness</h2>${choice('level',S.power.light,[['off','Off'],['low','Low'],['medium','Medium'],['full','Full']],'Light brightness')}</div>`:''}
   <div class="card"><h2>Restart</h2><p class="dim">Fixes most problems. It takes about a minute.</p><div class="acts"><button class="b alt sm" data-do="restart">Restart</button></div></div>
   <div class="card"><h2>Turn off completely</h2><p class="dim" style="margin:0">Put it to sleep, then switch it off at the wall. Switch the wall back on to start it again.</p></div>`);
   if(view==='set-help')return sub('Help',`${canAdd()?'<div class="card"><h2>Add to home screen</h2><p class="dim">Open this page like an app, without typing the address.</p><div class="acts"><button class="b alt sm" data-add>Show me how</button></div></div>':''}<div class="card"><h2>Something not working?</h2><p class="dim">Try a restart first.</p><div class="acts"><button class="b alt sm" data-do="restart">Restart</button></div></div>
@@ -345,6 +353,12 @@ let addedNow=false;const added=()=>{if(addedNow)return true;try{return !!localSt
 const UA=navigator.userAgent,apple=/iPhone|iPad|iPod/.test(UA)||/Macintosh/.test(UA)&&navigator.maxTouchPoints>1,droid=/Android/.test(UA);
 const canAdd=()=>(apple||droid)&&!popup&&!navigator.standalone&&!matchMedia('(display-mode: standalone)').matches&&location.hostname===S?.host;
 const SHARE=ico('<path d="M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2"/>',22),DOTS=ico('<path d="M12 5h.01M12 12h.01M12 19h.01"/>',22,3),BARS=ico('<path d="M4 7h16M4 12h16M4 17h16"/>',22);
+const INFO='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v5.5M12 7.5v.01"/></svg>';
+function showLights(){
+  const box=document.getElementById('ask');
+  box.innerHTML=`<form method="dialog"><h2 id="askt">What the light means</h2><ul class="lights">${[['ready','Ready to play','Steady'],['setup','Setup isn\u2019t finished','Slow blink'],['problem','Something is wrong','Fast blink'],['busy','Busy, wait a moment','Two short flashes'],['asleep','Asleep','Slow pulse']].map(([k,t,p])=>`<li><i class="led ${k}"></i><span><b>${t}</b><small>${p}</small></span></li>`).join('')}</ul><button class="b" value="yes" autofocus>Close</button></form>`;
+  box.showModal();
+}
 function howToAdd(){
   const st=apple?[`Tap <b>Share</b> ${SHARE}<span>. Can\u2019t see it? Tap the \u2022\u2022\u2022 button first</span>`,'Scroll down and tap <b>Add to Home Screen</b>','Tap <b>Add</b>']:
     /SamsungBrowser/.test(UA)?[`Tap the menu ${BARS} at the bottom`,'Tap <b>Add page to</b>, then <b>Home screen</b>','Tap <b>Add</b>']:
@@ -391,12 +405,14 @@ app.addEventListener('click',async e=>{
   if('new' in d){b.disabled=true;return send('/api/board',{})}
   if(d.claim){const x=S.darts.claimable[+d.claim];if(await ask({t:`Use \u201c${x.name}\u201d on this board?`,p:'It stops working on the old computer.',y:'Use this one'})){b.disabled=true;send('/api/board',{id:x.id})}return}
   if('add' in d)return howToAdd();
+  if('lights' in d)return showLights();
   if('unsign' in d){keepSign(null);signNote='';last='';render();return}
   if('seek' in d){during('[data-seek]','Checking',()=>Promise.all([joining.hot?seek():poll(true),new Promise(r=>setTimeout(r,2600))])).then(()=>{if(view==='next'&&!joining.ok)say('Not there yet. The page keeps checking.')});return}
   if('look' in d){during('[data-look]','Checking',()=>Promise.all([poll(true),new Promise(r=>setTimeout(r,900))]));return}
   if('cal' in d){b.disabled=true;if(await send('/api/calibrate'))go('home');return}
   if(d.post){if(await during(`[data-post="${d.post}"]`,'Checking',()=>send(d.post))&&d.post==='/api/cameras')go('home');return}
   if(d.forget){if(await ask({t:'Forget this Wi-Fi?',p:'The board won\u2019t join it by itself any more.',y:'Forget'}))during(`[data-forget="${d.forget}"]`,'Forgetting',()=>send('/api/do',{what:'forget',uuid:d.forget}));return}
+  if(d.nap){S.facts.auto_sleep=+d.nap;last='';render();return send('/api/do',{what:'auto-sleep',minutes:+d.nap})}
   if(d.level){S.power.light=d.level;last='';render();return send('/api/do',{what:'button-light',level:d.level})}
   if(d.do){if(ASK[d.do]&&!await ask(ASK[d.do]))return;
     if(d.do==='update-install')return startUpdate();
