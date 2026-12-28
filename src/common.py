@@ -5,6 +5,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CONF = os.environ.get("DC_CONF", "/etc/dartcraft/board.json")
 STATE = os.environ.get("DC_STATE", "/var/lib/dartcraft")
 PRODUCT = "DartCraft Orbit"      # the product's name. The page, the home screen app and new boards all take it from here
+SUPPORT = "support@dartcraft.com.au"     # where "Send to DartCraft" goes
 CAMERAS = 4                     # in every kit
 SPEED = float(os.environ.get("DC_SPEED", "1"))          # tests only: shortens every wait
 

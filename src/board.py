@@ -8,8 +8,8 @@ import json, os, re, socket, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-import button, care, darts, network
-from common import CFG, HERE, PRODUCT, STATE, log, nap, read, unit_id
+import button, care, check, darts, network
+from common import CFG, HERE, PRODUCT, STATE, SUPPORT, log, nap, read, unit_id
 
 PORT = int(os.environ.get("DC_PORT", "80"))
 WWW = os.path.join(HERE, "www")
@@ -31,6 +31,7 @@ class Board:
         self.id = unit_id()
         self.internet = None
         self.button = button.Button(self.net, self.darts, self.care, lambda: self.internet)
+        self.check = check.Check(self.net, self.darts, self.care)
         self.last_view = 0.0
         self.lock = threading.Lock()
         self.cache, self.cache_at = {}, 0.0
@@ -54,6 +55,7 @@ class Board:
                 c = self.darts.cameras() if s["darts"]["running"] else None
                 s["cams"] = c and {"count": len(c["ids"]), "plugged": len(c["real"]), "gone": c["gone"], "size": c["size"], "live": c["live"], "fps": c["fps"]}
                 s["facts"] = self.care.facts()
+                s["check"], s["support"] = self.check.view(), SUPPORT
                 s["power"] = {"asleep": self.darts.asleep, "phase": self.darts.power, "button": self.button.fitted, "light": button.level()}
             self.cache, self.cache_at = s, time.monotonic()
             return s
@@ -150,7 +152,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/state":
                 return self.send(200, b.state())
             if path == "/report" and b.net.mode != "hotspot":
-                return self.send(200, b.care.report().encode(), "text/plain; charset=utf-8",
+                return self.send(200, (b.care.report() + (f"\n===== Check =====\n{b.check.view()['text']}\n" if b.check.items and not b.check.running else "")).encode(), "text/plain; charset=utf-8",
                                  Content_Disposition=f'attachment; filename="dartcraft-{b.id}-report.txt"')
         if b.net.mode == "hotspot":     # a phone looking for the internet: opens the setup page by itself
             return self.send(302, b"", "text/plain", Location=f"http://{network.AP_IP}/")
@@ -194,6 +196,10 @@ class Handler(BaseHTTPRequestHandler):
             d.sign_in()
             b.fresh()
             return self.send(200, d.state())
+        if path == "/api/check":
+            ok = b.check.start()
+            b.fresh()
+            return self.send(200, {}) if ok else self.send(409, {"error": "One moment, still busy. Try again in a minute."})
         jobs = {"/api/board": lambda: d.use_board(str(body.get("id") or "") or None, str(body.get("name") or "")),
                 "/api/cameras": lambda: (d.asleep and d.wake_up(), d.check_cameras()), "/api/calibrate": lambda: (d.asleep and d.wake_up(), d.calibrate()),
                 "/api/power": d.wake_up if body.get("on") else d.sleep}

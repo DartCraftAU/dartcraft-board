@@ -77,6 +77,7 @@ input:focus-visible{outline-offset:0;border-color:var(--ink);outline-width:2px}
 .switch i{flex:none;width:52px;height:32px;border-radius:16px;background:#a4abb2;position:relative;transition:background .15s}.switch i:after{content:"";position:absolute;width:26px;height:26px;left:3px;top:3px;border-radius:50%;background:#fff;transition:transform .15s}
 .switch[aria-checked=true] i{background:var(--ink)}.switch[aria-checked=true] i:after{transform:translateX(20px)}
 .switch.wait i{background:#c3c8cd}.switch.wait i:after{box-sizing:border-box;border:4px solid #dfe2e5;border-top-color:var(--ink);transform:translateX(10px);animation:s2 1s linear infinite}@keyframes s2{from{transform:translateX(10px)}to{transform:translateX(10px) rotate(360deg)}}
+.checks{list-style:none;margin:14px 0 18px;padding:0}.checks li{display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.checks .ic{flex:none;margin-top:1px;color:var(--green)}.checks .bad .ic{color:var(--red)}.checks .na .ic{color:var(--dim)}.checks div{flex:1;min-width:0}.checks p{margin:4px 0 0;font-size:15px}.checks .ln{display:flex;justify-content:space-between;gap:12px}.checks .ln span{color:var(--dim);text-align:right}
 .about{display:grid;grid-template-columns:auto 1fr;gap:8px 18px;margin:10px 0 0;font-size:16px}.about dt{color:var(--dim)}.about dd{margin:0;font-weight:500;text-align:right;overflow-wrap:anywhere;user-select:all}
 .note{background:var(--bg);border-radius:14px;padding:16px;margin:0}.note p{margin:0 0 10px}.note .b.alt.sm{background:#fff}.note .b{margin-bottom:0}
 .spin{display:inline-block;width:20px;height:20px;border:3px solid #c3c8cd;border-top-color:var(--ink);border-radius:50%;flex:none;animation:s 1s linear infinite}
@@ -295,6 +296,22 @@ const toggle=(what,on,t,p)=>`<button class="switch" role="switch" aria-checked="
 const item=(to,t,v='')=>`<li><button class="row" data-go="${to}"><span>${t}</span>${v?`<span>${v}</span>`:''}${GO}</button></li>`;
 const menuCard=(...x)=>`<div class="card menu"><ul class="list">${x.join('')}</ul></div>`;
 const sub=(t,h)=>`<button class="back" data-go="settings">${ico('<path d="M9 5l7 7-7 7"/>',18,2)}Settings</button><h1>${t}</h1>${h}`;
+/* ---------- check my board */
+const ICONS={ok:ico('<circle cx="12" cy="12" r="9.5"/><path d="M8 12.5l2.7 2.7L16 9.5"/>',22,2),bad:ico('<circle cx="12" cy="12" r="9.5"/><path d="M12 7v6M12 16.5v.01"/>',22,2),na:ico('<circle cx="12" cy="12" r="9.5"/><path d="M8.5 12h7"/>',22,2)};
+function checkView(){
+  const k=S.check||{},list=(k.items||[]).slice().sort((a,b)=>k.done?(a.ok===false?0:1)-(b.ok===false?0:1):0).map(i=>{const c=i.ok===false?'bad':i.ok?'ok':'na';
+    return `<li class="${c}"><span class="ic" role="img" aria-label="${{ok:'Good',bad:'Needs attention',na:'Not measured'}[c]}">${ICONS[c]}</span><div><span class="ln"><b>${esc(i.name)}</b><span>${esc(i.value)}</span></span>${i.fix?`<p>${esc(i.fix)}</p>`:''}</div></li>`}).join('');
+  const go=t=>`<button class="b sm" data-check>${t}</button>`;
+  if(k.running)return sub('Check my board',`<div class="card"><p class="busy" style="margin:0"><span class="spin"></span>${esc(k.step)}</p><p class="dim" style="margin:8px 0 0">This takes about a minute.</p>${list?`<ul class="checks">${list}</ul>`:''}</div>`);
+  if(!k.done)return sub('Check my board',`<div class="card"><h2>Find out what\u2019s wrong</h2><p class="dim">Checks your Wi-Fi, internet speed, cameras and the board itself. It takes about a minute, so finish your game first.</p><div class="acts">${go('Start check')}</div></div>`);
+  return sub('Check my board',`<div class="card"><h2>${k.bad?k.bad===1?'1 thing needs attention':`${k.bad} things need attention`:'Everything looks good'}</h2><ul class="checks">${list}</ul><div class="acts">${go('Check again')}<a class="b alt sm" target="_blank" href="${camPage()}">Camera pictures</a></div></div>
+  <div class="card"><h2>Share these results</h2><p class="dim">Opens your email app with the results filled in, ready to send to DartCraft. There are no passwords in it.</p><div class="acts"><a class="b sm" href="${esc(mailTo())}">Send to DartCraft</a><button class="b alt sm" data-copy>Copy results</button></div></div>`);
+}
+const mailTo=()=>`mailto:${S.support}?subject=${encodeURIComponent('{{product}} check, unit '+S.id)}&body=${encodeURIComponent(('What is going wrong:\n\n\n'+S.check.text).replace(/\n/g,'\r\n'))}`;
+async function copyText(t){     /* phones only allow the new way on https, and a board at home is http */
+  try{await navigator.clipboard.writeText(t);return true}catch{}
+  const a=document.createElement('textarea');a.value=t;a.readOnly=true;a.style.cssText='position:fixed;top:0;opacity:0;font-size:16px';document.body.append(a);a.select();a.setSelectionRange(0,t.length);
+  let ok=false;try{ok=document.execCommand('copy')}catch{}a.remove();return ok}
 function settingsView(){
   const f=S.facts||{},c=S.cams,d=S.darts||{},u=f.update||{},j=f.job||{},status=n=>j.name===n?jobNote(j):'',w=S.links.find(x=>x.type==='wifi'),e=S.links.find(x=>x.type==='ethernet');
   if(view==='set-wifi')return sub('Wi-Fi',`<div class="card"><h2>${e?'Network cable':w?esc(w.name):'Not connected'}</h2><p class="dim">${e?'Connected with a cable, so Wi-Fi isn\u2019t needed.':w?'Connected.':'Choose your home Wi-Fi to connect.'}</p><div class="acts"><button class="b sm" data-wifi>Change Wi-Fi</button></div></div>
@@ -313,7 +330,8 @@ function settingsView(){
   ${S.power?.button?`<div class="card"><div class="infohead"><h2>Sleep button</h2><button class="info" data-lights aria-label="What the light means" title="What the light means">${INFO}</button></div><p class="dim">Press it to sleep, and again to wake up.</p><h2>Light brightness</h2>${choice('level',S.power.light,[['off','Off'],['low','Low'],['medium','Medium'],['full','Full']],'Light brightness')}</div>`:''}
   <div class="card"><h2>Restart</h2><p class="dim">Fixes most problems. It takes about a minute.</p><div class="acts"><button class="b alt sm" data-do="restart">Restart</button></div></div>
   <div class="card"><h2>Turn off completely</h2><p class="dim" style="margin:0">Put it to sleep, then switch it off at the wall. Switch the wall back on to start it again.</p></div>`);
-  if(view==='set-help')return sub('Help',`${canAdd()?'<div class="card"><h2>Add to home screen</h2><p class="dim">Open this page like an app, without typing the address.</p><div class="acts"><button class="b alt sm" data-add>Show me how</button></div></div>':''}<div class="card"><h2>Something not working?</h2><p class="dim">Try a restart first.</p><div class="acts"><button class="b alt sm" data-do="restart">Restart</button></div></div>
+  if(view==='set-check')return checkView();
+  if(view==='set-help')return sub('Help',`${canAdd()?'<div class="card"><h2>Add to home screen</h2><p class="dim">Open this page like an app, without typing the address.</p><div class="acts"><button class="b alt sm" data-add>Show me how</button></div></div>':''}<div class="card"><h2>Something not working?</h2><p class="dim">Check your board to find out what\u2019s wrong, or try a restart.</p><div class="acts"><button class="b sm" data-go="set-check">Check my board</button><button class="b alt sm" data-do="restart">Restart</button></div></div>
   <div class="card"><h2>Still stuck?</h2><p class="dim">Download the report and send it to us. It has no passwords in it.</p><div class="acts"><a class="b sm" target="_blank" rel="noopener" href="${esc(S.help)}">Get help</a><a class="b alt sm" href="/report">Download report</a></div></div>`);
   if(view==='set-more')return sub('More',`<div class="card"><h2>About this board</h2><dl class="about">${S.links.map(l=>`<dt>IP address${S.links.length>1?l.type==='wifi'?' (Wi-Fi)':' (cable)':''}</dt><dd>${esc(l.ip||'Not known yet')}</dd>`).join('')}<dt>Web address</dt><dd>${esc(S.host)}</dd><dt>Unit</dt><dd>${esc(S.id)}</dd><dt>Version</dt><dd>${vname(S.version)}</dd><dt>Hardware</dt><dd>${esc(f.model)}</dd><dt>Temperature</dt><dd>${f.temp}\u00b0C</dd><dt>Memory used</dt><dd>${f.mem}%</dd><dt>Free space</dt><dd>${f.disk_free} GB</dd><dt>Time zone</dt><dd>${esc(f.tz)}</dd></dl></div>
   <div class="card">${f.can_update?toggle('beta',f.beta,'Beta versions','Get new versions early, before they\u2019re finished. They can have problems.'):''}${toggle('ssh',f.ssh,'Remote login (SSH)','Only turn it on if we ask you to.')}</div>
@@ -324,7 +342,7 @@ function settingsView(){
   return `<h1>Settings</h1><div class="card hero"><h2>${esc(d.board_name||'{{product}}')}</h2><p>${state}${d.user?`<br>Signed in as ${esc(d.user)}`:''}</p><img src="${src('kit-on')}" alt=""></div>
   ${menuCard(item('set-wifi','Wi-Fi',e?'Cable':w?esc(w.name):'Not connected'),item('set-cameras','Cameras',c?c.count+' connected':''))}
   ${menuCard(item('set-update','Board update',(u.installing?'Updating':u.available?'Update ready':u.error?'Couldn\u2019t check':u.age==null?'':'Up to date')),item('set-autodarts','Autodarts',jobs('Autodarts update')||(f.autodarts?'Version '+esc(f.autodarts):'')))}
-  ${menuCard(item('set-power','Power',S.power?.asleep?'Asleep':''),item('set-help','Help'),item('set-more','More',jobs('System update')))}`;
+  ${menuCard(item('set-power','Power',S.power?.asleep?'Asleep':''),item('set-check','Check my board',S.check?.running?'Checking':''),item('set-help','Help'),item('set-more','More',jobs('System update')))}`;
 }
 const DOING={'system-update':'Starting','autodarts-update':'Starting','autodarts-back':'Starting','autodarts-restart':'Restarting','job-clear':'OK',restart:'Restarting',off:'Turning off',reset:'Resetting'};
 const ASK={
@@ -394,6 +412,8 @@ app.addEventListener('click',async e=>{
   if(d.claim){const x=S.darts.claimable[+d.claim];if(await ask({t:`Use \u201c${x.name}\u201d on this board?`,p:'It stops working on the old computer.',y:'Use this one'})){b.disabled=true;send('/api/board',{id:x.id})}return}
   if('add' in d)return howToAdd();
   if('lights' in d)return showLights();
+  if('check' in d){if(await during('[data-check]','Starting',()=>send('/api/check')))poll(true);return}
+  if('copy' in d){say(await copyText(S.check.text+'\n\nEmail: '+S.support)?'Copied. Paste it into a message to us.':'Couldn\u2019t copy. Download the report in Help instead.');return}
   if('unsign' in d){keepSign(null);signNote='';last='';render();return}
   if('seek' in d){during('[data-seek]','Checking',()=>Promise.all([joining.hot?seek():poll(true),new Promise(r=>setTimeout(r,2600))])).then(()=>{if(view==='next'&&!joining.ok)say('Not there yet. The page keeps checking.')});return}
   if('look' in d){during('[data-look]','Checking',()=>Promise.all([poll(true),new Promise(r=>setTimeout(r,900))]));return}
@@ -446,7 +466,7 @@ async function poll(now){
       welcome();render();drawBanner();
     }catch{if(view==='next'){joining.gone=joining.seen=true;seek()}fails++;drawBanner();if(!S||!updating&&fails>3&&view==='home'){app.innerHTML=wait('Looking for your board','Check that it\u2019s plugged in and your phone is on the same Wi-Fi.');scene='lost';drawArt();last=''}}
   }
-  timer=setTimeout(poll,view==='next'?2000:signing||S?.power?.phase||S?.darts?.running&&!S.darts.board?1000:3000);
+  timer=setTimeout(poll,view==='next'?2000:signing||S?.power?.phase||S?.check?.running||S?.darts?.running&&!S.darts.board?1000:3000);
 }
 /* first time on the home Wi-Fi: say so */
 function welcome(){try{const w=S.links.find(x=>x.type==='wifi');if(S.mode!=='online'||!w||sessionStorage.getItem('dc-hi'))return;sessionStorage.setItem('dc-hi',1);if(S.darts&&!S.darts.calibrated&&!S.darts.board&&view==='home')say('Connected to '+w.name+'.')}catch{}}
