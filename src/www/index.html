@@ -44,7 +44,7 @@ button{font-family:inherit}
 .steps span{display:flex;gap:5px}.steps i{width:7px;height:7px;border-radius:4px;background:#c3c8cd}.steps i.ok{background:var(--ink)}.steps i.on{width:22px;background:var(--ink)}
 /* lists: networks, checks, settings */
 .list{list-style:none;margin:0 0 10px;padding:0;border-bottom:1px solid var(--line)}.list>li{border-top:1px solid var(--line)}
-.list.end{border-bottom:0;margin-bottom:14px}
+.keys>li{padding:9px 0}.levels{display:flex;gap:8px;margin-top:12px}.levels button{flex:1;min-height:48px;border:0;border-radius:14px;background:var(--bg);color:inherit;font:500 16px Instrument,system-ui,sans-serif;cursor:pointer}.levels [aria-pressed=true]{background:var(--ink);color:#fff}.list.end{border-bottom:0;margin-bottom:14px}
 .row{font:inherit;width:100%;min-height:60px;padding:10px 0;display:flex;align-items:center;gap:12px;text-align:left;background:none;border:0;color:inherit;text-decoration:none;cursor:pointer}
 div.row{cursor:default;min-height:48px;padding:8px 0}.row:disabled{color:#6a727a;cursor:default}
 .row>span:first-child{flex:1;font-weight:500;overflow-wrap:anywhere}.row>span+span{color:var(--dim);display:flex;align-items:center;gap:8px;text-align:right;overflow-wrap:anywhere;max-width:60%}
@@ -160,9 +160,9 @@ let docked=false;const dock=(h,p,bar)=>{docked=true;return `<div class="top"><h1
 /* asleep: cameras off. The scenes "lost" and "wait" show the light ring off, "wait" with the light going round */
 function sleepView(){
   const p=S.power,e=errBox(S.darts?.error);
-  if(p.phase==='sleeping'){scene='lost';return dock('Going to sleep','<p class="dim">Turning off the cameras.</p>','<div class="off">One moment</div>')}
+  if(p.phase==='sleeping'){scene='lost';return dock('Going to sleep',`<p class="dim">Turning off the cameras${p.button?' and the light ring':''}.</p>`,'<div class="off">One moment</div>')}
   if(p.phase==='waking'){scene='wait';return dock('Waking up','<p class="dim">This won\u2019t take long.</p>','<div class="off">Starting the cameras</div>')}
-  scene='lost';return dock('Asleep',`<p class="dim">The cameras are off.</p>${e}`,'<button class="b" data-power="1">Wake up</button>');
+  scene='lost';return dock('Asleep',`<p class="dim">The cameras${p.button?' and the light ring':''} are off.</p>${e}`,'<button class="b" data-power="1">Wake up</button>');
 }
 const inSettings=()=>view.startsWith('set');
 function setMenu(open){const l=open?'Close settings':'Settings';if(menu.getAttribute('aria-label')!==l){menu.setAttribute('aria-label',l);menu.title=l;menu.innerHTML=open?CROSS:SLIDERS}}
@@ -312,8 +312,9 @@ function settingsView(){
   if(view==='set-autodarts')return sub('Autodarts',`<div class="card"><h2>Version ${esc(f.autodarts||'unknown')}</h2><p class="dim">The software that scores your darts.</p>${status('Autodarts update')||`<div class="acts"><button class="b alt sm" data-do="autodarts-update" ${j.running?'disabled':''}>Update now</button></div>`}
   ${toggle('auto',f.auto,'Automatic updates','New versions install by themselves, but never during a game.')}</div>
   <div class="card"><h2>Restart Autodarts</h2><p class="dim">Try this if scoring stops. It\u2019s quicker than restarting the whole board.</p><div class="acts"><button class="b alt sm" data-do="autodarts-restart">Restart Autodarts</button></div></div>`);
-  if(view==='set-power')return sub('Power',`<div class="card"><h2>Sleep</h2><p class="dim">${S.power?.asleep?'Your board is asleep.':'Turns off the cameras. It wakes up when you tap Wake up, or start a game in Autodarts.'}</p><div class="acts"><button class="b sm" data-power="${S.power?.asleep?1:0}">${S.power?.asleep?'Wake up':'Sleep now'}</button></div>
+  if(view==='set-power')return sub('Power',`<div class="card"><h2>Sleep</h2><p class="dim">${S.power?.asleep?'Your board is asleep.':S.power?.button?'Turns off the cameras and the light ring. Wake it here, with the button on the computer box, or by starting a game in Autodarts.':'Turns off the cameras. It wakes up when you tap Wake up, or start a game in Autodarts.'}</p><div class="acts"><button class="b sm" data-power="${S.power?.asleep?1:0}">${S.power?.asleep?'Wake up':'Sleep now'}</button></div>
   ${toggle('auto-sleep',f.auto_sleep,'Sleep by itself','After an hour without a dart. Never during a game.')}</div>
+  ${S.power?.button?'<div class="card"><h2>The button</h2><p class="dim">Press it once to sleep, and once more to wake up. Its light tells you how the board is doing.</p><ul class="list end keys"><li><b>Steady</b><br>Ready to play</li><li><b>Slow blink</b><br>Setup isn\u2019t finished</li><li><b>Fast blink</b><br>Needs a look. This page says what\u2019s wrong</li><li><b>Two short flashes</b><br>Busy, wait a moment</li><li><b>Slow pulse</b><br>Asleep</li></ul><h2>Brightness of its light</h2><p class="dim">The button still works with its light off.</p><div class="levels" role="group" aria-label="Brightness">'+[['off','Off'],['low','Low'],['medium','Medium'],['full','Full']].map(([v,t])=>`<button data-level="${v}" aria-pressed="${S.power.light===v}">${t}</button>`).join('')+'</div></div>':''}
   <div class="card"><h2>Restart</h2><p class="dim">Fixes most problems. It takes about a minute.</p><div class="acts"><button class="b alt sm" data-do="restart">Restart</button></div></div>
   <div class="card"><h2>Turn off completely</h2><p class="dim" style="margin:0">Put it to sleep, then switch it off at the wall. Switch the wall back on to start it again.</p></div>`);
   if(view==='set-help')return sub('Help',`${canAdd()?'<div class="card"><h2>Add to home screen</h2><p class="dim">Open this page like an app, without typing the address.</p><div class="acts"><button class="b alt sm" data-add>Show me how</button></div></div>':''}<div class="card"><h2>Something not working?</h2><p class="dim">Try a restart first.</p><div class="acts"><button class="b alt sm" data-do="restart">Restart</button></div></div>
@@ -396,6 +397,7 @@ app.addEventListener('click',async e=>{
   if('cal' in d){b.disabled=true;if(await send('/api/calibrate'))go('home');return}
   if(d.post){if(await during(`[data-post="${d.post}"]`,'Checking',()=>send(d.post))&&d.post==='/api/cameras')go('home');return}
   if(d.forget){if(await ask({t:'Forget this Wi-Fi?',p:'The board won\u2019t join it by itself any more.',y:'Forget'}))during(`[data-forget="${d.forget}"]`,'Forgetting',()=>send('/api/do',{what:'forget',uuid:d.forget}));return}
+  if(d.level){S.power.light=d.level;last='';render();return send('/api/do',{what:'button-light',level:d.level})}
   if(d.do){if(ASK[d.do]&&!await ask(ASK[d.do]))return;
     if(d.do==='update-install')return startUpdate();
     if(d.do==='update-check')return checkUpdate();

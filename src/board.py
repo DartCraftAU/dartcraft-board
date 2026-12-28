@@ -8,7 +8,7 @@ import json, os, re, socket, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-import care, darts, network
+import button, care, darts, network
 from common import CFG, HERE, STATE, log, nap, read, read_json, unit_id, write_json
 
 PORT = int(os.environ.get("DC_PORT", "80"))
@@ -30,6 +30,7 @@ class Board:
         self.darts.service = care.autodarts_service
         self.id = unit_id()
         self.internet = None
+        self.button = button.Button(self.net, self.darts, self.care, lambda: self.internet, lambda: read_json(KITFILE).get("cameras"))
         self.last_view = 0.0
         self.lock = threading.Lock()
         self.cache, self.cache_at = {}, 0.0
@@ -54,7 +55,7 @@ class Board:
                 c = self.darts.cameras() if s["darts"]["running"] else None
                 s["cams"] = c and {"count": len(c["ids"]), "plugged": len(c["real"]), "gone": c["gone"], "size": c["size"], "live": c["live"], "fps": c["fps"]}
                 s["facts"] = self.care.facts()
-                s["power"] = {"asleep": self.darts.asleep, "phase": self.darts.power}
+                s["power"] = {"asleep": self.darts.asleep, "phase": self.darts.power, "button": self.button.fitted, "light": button.level()}
             self.cache, self.cache_at = s, time.monotonic()
             return s
 
@@ -226,7 +227,7 @@ def main():
     b = Handler.board = Board()
     os.makedirs(STATE, exist_ok=True)
     server = Server(("0.0.0.0", PORT), Handler)
-    for work in (b.net.loop, b.watch_internet, b.darts.loop,
+    for work in (b.net.loop, b.watch_internet, b.darts.loop, b.button.loop,
                  lambda: care.light(b.net), care.tidy_card, care.finish_update, lambda: tell_systemd(b.net)):
         threading.Thread(target=work, daemon=True).start()
     log("DartCraft board", b.id, "software", VERSION)

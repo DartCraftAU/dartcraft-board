@@ -54,6 +54,8 @@ class Darts:
         self.service = lambda verb: False   # set by board.py: starts and stops Autodarts itself
         self.asleep, self.power = os.path.exists(ASLEEP), ""        # power: "sleeping" or "waking" while that is going on
         self.was_down, self.back_at = False, -1e9
+        self.answered, self.answered_at = False, time.monotonic()   # the last answers, for the light in the button
+        self.last_state, self.last_cams = {}, None
 
     # ---- is someone playing?
     def watch(self):
@@ -144,6 +146,10 @@ class Darts:
             self.power = ""
             self.lock.release()
 
+    def start_power(self, on):
+        """Wake up or go to sleep without waiting for it."""
+        threading.Thread(target=self.wake_up if on else self.sleep, daemon=True).start()
+
     def nap_time(self, s):
         """An hour without anything happening on a board that is all set up."""
         return (s["calibrated"] and s["board"] and not self.blind and not os.path.exists(NO_AUTO_SLEEP)
@@ -160,6 +166,7 @@ class Darts:
     def state(self):
         code, user = api("GET", "/api/user", timeout=5)
         if code != 200 or not isinstance(user, dict):
+            self.answered = False
             return {"running": False, "busy": self.busy, "error": self.error}
         system = obj(api("GET", "/api/system", timeout=5)[1])
         status, login = obj(system.get("status")), obj(user.get("login"))
@@ -185,6 +192,7 @@ class Darts:
                 out["claimable"] = [{"id": x.get("id"), "name": x.get("name") or "Board"} for x in b.get("claimable") or []]
                 out["can_create"], out["hint"] = bool(b.get("canCreate", True)), b.get("createHint") or ""
                 out["board_name"] = next((x.get("name") for x in b.get("all") or [] if x.get("id") == board), "") or ""
+        self.answered, self.answered_at, self.last_state = True, time.monotonic(), out
         return out
 
     def known_boards(self):
@@ -258,10 +266,11 @@ class Darts:
         want = FIRST_CHOICE[0] * FIRST_CHOICE[1]
         sizes = sorted(shared, key=lambda s: (s != FIRST_CHOICE, abs(s[0] * s[1] - want)))
         live = obj(api("GET", "/api/cams/stats", timeout=5)[1]).get("fps") or []
-        return {"chosen": chosen, "ids": ids, "real": sorted(real), "fps": fps, "sizes": sizes, "live": live,
+        self.last_cams = {"chosen": chosen, "ids": ids, "real": sorted(real), "fps": fps, "sizes": sizes, "live": live,
                 "junk": sum(i in listed and i not in real for i in chosen),     # selected, but not a camera
                 "gone": sum(i not in listed for i in chosen),                   # selected, but unplugged
                 "size": [cam.get("width"), cam.get("height")]}
+        return self.last_cams
 
     def needs_choosing(self, info):
         """A choice made by hand stays, and an unplugged camera keeps its place, so pushing a loose cable

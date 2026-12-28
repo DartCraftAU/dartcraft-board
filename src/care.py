@@ -1,7 +1,8 @@
 """Looking after the board: updates, clock, logs, restart, factory reset, status light."""
 import fcntl, glob, os, pwd, re, shutil, struct, subprocess, threading, time
 
-from common import CFG, HERE, STATE, log, nap, read, read_json, run
+import button
+from common import CFG, HERE, STATE, log, nap, read, read_json, run, write_json
 
 INSTALLER = "https://autodarts.sh"
 UPDATER = os.path.join(HERE, "system", "dartcraft-update")
@@ -220,6 +221,11 @@ class Care:
             elif os.path.exists(off):
                 os.remove(off)
             return True, ""
+        if what == "button-light":
+            if body.get("level") not in button.LEVELS:
+                return False, "Unknown brightness."
+            write_json(button.LEVELFILE, {"level": body["level"]})
+            return True, ""
         if what == "update-check":
             run(UPDATER, "check", timeout=90)       # the page shows what it found, or why it couldn't
             return True, ""
@@ -266,7 +272,7 @@ class Care:
             shutil.rmtree(d, ignore_errors=True)
         for s in self.net.saved():
             run("nmcli", "connection", "delete", s["uuid"])
-        for f in ("cameras.json", "kit.json", "no-auto-update", "no-auto-sleep", "beta"):
+        for f in ("cameras.json", "kit.json", "no-auto-update", "no-auto-sleep", "beta", "button-light.json"):
             if os.path.exists(os.path.join(STATE, f)):
                 os.remove(os.path.join(STATE, f))
         run("systemctl", "disable", "ssh.service", "ssh.socket")
