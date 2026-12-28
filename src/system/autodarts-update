@@ -1,5 +1,9 @@
 #!/bin/bash
 # Keeps Autodarts up to date, and goes back to the version before if the new one doesn't start.
+#   autodarts-update           once a day, when nobody is playing
+#   autodarts-update --now     the "Update now" button
+#   autodarts-update --back    the button to go back to the version before
+# A version the board went back from is skipped. The next one Autodarts brings out installs by itself again.
 set -u
 STATE=${DC_STATE:-/var/lib/dartcraft}
 API=${DC_AUTODARTS:-http://127.0.0.1:3180}
@@ -7,9 +11,12 @@ AD_USER=$(python3 -c 'import json;print(json.load(open("/etc/dartcraft/board.jso
 AD_HOME=$(getent passwd "$AD_USER" | cut -d: -f6)
 AD_UID=$(id -u "$AD_USER")
 BIN="$AD_HOME/.local/share/autodarts/autodarts"
-PAUSE="$STATE/autodarts-update-pause"
+PREVIOUS="$STATE/autodarts-previous"          # the version before this one, for the button
+SKIP="$STATE/autodarts-skip"                  # the version we went back from
 PENDING="$STATE/autodarts-update-pending"     # the version before, while a new one has not proven itself
 LOOKED="$STATE/autodarts-update-looked"
+INSTALLER=${DC_INSTALLER:-https://autodarts.sh}
+NEWEST=${DC_NEWEST:-https://releases.autodarts.com/headless/downloads/latest.stable.json}
 HELLO=${DC_HELLO:-http://127.0.0.1/api/hello}
 
 as_user() { runuser -u "$AD_USER" -- env HOME="$AD_HOME" USER="$AD_USER" XDG_RUNTIME_DIR="/run/user/$AD_UID" PATH="$AD_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" NO_COLOR=1 "$@"; }
@@ -25,22 +32,44 @@ healthy() {
 # Never during a game: the board says when nobody has played, set anything up or had the page open for a while
 free() { curl -fs -m 10 "$HELLO" | grep -q '"busy": *false'; }
 
+# One run at a time. A run that waits for a game to end lets go, so the buttons keep working
+exec 9>"$STATE/autodarts-update.lock"
+lock() { flock -w "${DC_LOCK:-20}" 9; }
+
+# go_back <to> <from>
 go_back() {
-  echo "Autodarts $2 did not start, going back to $1"
-  touch "$PAUSE"
-  as_user bash -c 'set -o pipefail; curl -fsSL https://autodarts.sh | bash -s -- --headless -V "$1" --no-color' _ "$1" </dev/null
+  local had; had=$(cat "$SKIP" 2>/dev/null)
+  echo "$2" >"$SKIP"; sync "$SKIP"          # first, so losing power halfway can't bring the bad version back
+  if ! as_user bash -c 'set -o pipefail; curl -fsSL "$2" | bash -s -- --headless -V "$1" --no-color' _ "$1" "$INSTALLER" </dev/null || [ "$(version)" != "$1" ]; then
+    if [ "$(version)" = "$2" ]; then if [ -n "$had" ]; then echo "$had" >"$SKIP"; else rm -f "$SKIP"; fi; fi
+    as_user systemctl --user start autodarts.service      # the installer may have stopped it
+    echo "Autodarts $1 could not be installed. Check the internet and try again"; return 1
+  fi
+  rm -f "$PENDING" "$PREVIOUS"
   as_user systemctl --user restart autodarts.service
-  healthy && { rm -f "$PENDING"; echo "Back on Autodarts $1"; }
+  healthy || { echo "Autodarts $1 is installed but did not start"; return 1; }
+  echo "Back on Autodarts $1"
+}
+
+# The newest version there is, without installing it. Empty when that can't be read
+newest() {
+  curl -fsSL -m 20 "$NEWEST" 2>/dev/null | grep -oE 'autodarts_[0-9]+\.[0-9]+\.[0-9]+[^_"/]*_linux' | head -1 | sed -E 's/^autodarts_//; s/_linux$//'
 }
 
 [ -x "$BIN" ] || { echo "Autodarts is not installed"; exit 1; }
+lock || { echo "Autodarts is already being updated. Try again in a few minutes"; exit 1; }
+
+if [ "${1:-}" = "--back" ]; then
+  to=$(cat "$PREVIOUS" 2>/dev/null)
+  [ -n "$to" ] || { echo "There is no earlier version to go back to"; exit 1; }
+  echo "Going back to Autodarts $to"
+  go_back "$to" "$(version)"; exit
+fi
+
 # Switched off between the download and the restart: the new version started by itself with the power. Did it work?
 if [ -s "$PENDING" ]; then
-  if healthy; then rm -f "$PENDING"; else go_back "$(cat "$PENDING")" "$(version)"; exit 1; fi
-fi
-# After a bad update, leave the working version alone for a week (the button still works)
-if [ "${1:-}" != "--now" ] && [ -n "$(find "$PAUSE" -mtime -7 2>/dev/null)" ]; then
-  echo "Automatic updates are paused after a version that did not start"; exit 0
+  [ "${1:-}" != "--now" ] || as_user systemctl --user restart autodarts.service     # still waiting for a quiet moment: this is it
+  if healthy; then rm -f "$PENDING" "$SKIP"; else echo "Autodarts $(version) did not start"; go_back "$(cat "$PENDING")" "$(version)"; exit 1; fi
 fi
 if [ "${1:-}" != "--now" ]; then
   [ -z "$(find "$LOOKED" -mmin -1200 2>/dev/null)" ] || exit 0       # once a day is enough
@@ -48,17 +77,28 @@ if [ "${1:-}" != "--now" ]; then
 fi
 was_fine=no; curl -fs -m 5 -o /dev/null "$API/api/system" && was_fine=yes
 before=$(version)
+skip=$(cat "$SKIP" 2>/dev/null)
 echo "Looking for a newer Autodarts than ${before:-unknown}"
+if [ "${1:-}" != "--now" ] && [ -n "$skip" ] && [ "$(newest)" = "$skip" ]; then
+  touch "$LOOKED"; echo "Skipping Autodarts $skip, waiting for a newer one"; exit 0
+fi
 as_user "$BIN" update </dev/null || { echo "Could not check right now"; exit 1; }
 after=$(version)
 touch "$LOOKED"
 if [ -n "$after" ] && [ "$before" = "$after" ]; then echo "Autodarts $after is up to date"; exit 0; fi
-echo "$before" >"$PENDING"
+if [ "${1:-}" != "--now" ] && [ -n "$skip" ] && [ "$after" = "$skip" ]; then    # the list couldn't be read, so it came in after all
+  go_back "$before" "$after"; exit
+fi
+if [ -n "$before" ]; then echo "$before" >"$PENDING"; echo "$before" >"$PREVIOUS"; fi
 if [ "${1:-}" != "--now" ]; then     # someone may have started playing during the download: the new version can wait
-  while ! free; do sleep "${DC_WAIT:-300}"; done
+  while ! free; do
+    flock -u 9; sleep "${DC_WAIT:-300}"; lock || exit 0
+    [ -s "$PENDING" ] && [ "$(version)" = "$after" ] || exit 0        # one of the buttons was used meanwhile
+  done
 fi
 echo "Updated from $before to ${after:-unknown}, restarting it"
 as_user systemctl --user restart autodarts.service
-if healthy; then rm -f "$PAUSE" "$PENDING"; echo "Autodarts $after is running"; exit 0; fi
+if healthy; then rm -f "$PENDING" "$SKIP"; echo "Autodarts $after is running"; exit 0; fi
+echo "Autodarts $after did not start"
 if [ "$was_fine" = yes ] && [ -n "$before" ]; then go_back "$before" "$after"; fi
 exit 1

@@ -9,6 +9,7 @@ UPDATER = os.path.join(HERE, "system", "dartcraft-update")
 BETA = os.path.join(STATE, "beta")                  # there when beta versions are switched on
 NO_AUTO = os.path.join(STATE, "no-auto-update")     # there when the owner switched automatic board updates off
 SYSTEM_UPDATE = os.path.join(HERE, "system", "system-update")
+AUTODARTS_UPDATE = os.path.join(HERE, "system", "autodarts-update")
 
 
 def account():
@@ -126,7 +127,8 @@ class Care:
             }
             self._slow_at = time.monotonic()
         return {**self._slow, "update": self.update_state(), "can_update": bool(CFG["update_url"]),
-                "auto_board": not os.path.exists(NO_AUTO), "auto_sleep": darts.auto_sleep(), "beta": os.path.exists(BETA), "job": self.job.view()}
+                "auto_board": not os.path.exists(NO_AUTO), "autodarts_previous": read(os.path.join(STATE, "autodarts-previous")).strip(),
+                "autodarts_skipped": read(os.path.join(STATE, "autodarts-skip")).strip(), "auto_sleep": darts.auto_sleep(), "beta": os.path.exists(BETA), "job": self.job.view()}
 
     def update_state(self):
         """Newer DartCraft software? Someone opening the page is also a reason to look, at most every 6 hours."""
@@ -190,8 +192,13 @@ class Care:
         if what == "autodarts-restart":
             return autodarts_service("restart"), "Autodarts is restarting. This takes about 30 seconds."
         if what == "autodarts-update":
-            return self.job.start("Autodarts update", [("Looking for a newer version", [os.path.join(HERE, "system", "autodarts-update"), "--now"])],
+            return self.job.start("Autodarts update", [("Looking for a newer version", [AUTODARTS_UPDATE, "--now"])],
                                   self.autodarts_summary), ""
+        if what == "autodarts-back":
+            to = read(os.path.join(STATE, "autodarts-previous")).strip()
+            if not to:
+                return False, "There is no earlier version to go back to."
+            return self.job.start("Autodarts update", [(f"Going back to version {to}", [AUTODARTS_UPDATE, "--back"])], self.autodarts_summary), ""
         if what == "job-clear":
             if not self.job.running:
                 self.job.name = ""
