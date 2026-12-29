@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import button, care, check, darts, first, network
 from common import CFG, HERE, PRODUCT, STATE, SUPPORT, log, nap, read, unit_id
 
+PATIENCE = 4            # seconds a page waits for news before it gets what was known last
 PORT = int(os.environ.get("DC_PORT", "80"))
 WWW = os.path.join(HERE, "www")
 VERSION = read(os.path.join(HERE, "VERSION")).strip()
@@ -36,13 +37,38 @@ class Board:
         self.darts.installed, self.darts.damaged, self.darts.broken = self.first.ready, self.first.damaged, self.first.broken
         self.button.installing = lambda: self.first.phase in ("updating", "installing")
         self.last_view = 0.0
-        self.lock = threading.Lock()
+        self.lock, self.gathering = threading.Lock(), threading.Lock()
         self.cache, self.cache_at = {}, 0.0
+        self.looking = None                 # set once the look that is going on now is done
 
     def state(self):
-        """Everything the page shows. Shared between phones, so small boards aren't kept busy."""
+        """Everything the page shows, always within a few seconds. Right after the power comes on, or when Autodarts hangs, asking
+        everyone takes far longer than a page waits, and it would then say that the board can't be found."""
         self.last_view = time.monotonic()
         with self.lock:
+            if self.looking is None or self.looking.is_set():
+                self.looking = threading.Event()
+                threading.Thread(target=self.look, args=(self.looking,), daemon=True).start()
+            done = self.looking
+        done.wait(PATIENCE)
+        n = self.net
+        if self.cache.get("mode") == n.mode:
+            return self.cache
+        return {"id": self.id, "version": VERSION, "host": n.name + ".local", "hotspot": CFG["hotspot"], "play": CFG["play_url"],
+                "help": CFG["help_url"], "mode": n.mode if n.mode != "hotspot" else "starting", "links": [], "networks": [],
+                "error": n.error, "target": n.target, "internet": self.internet, "note": "", "darts": {"running": False}, "cams": None}
+
+    def look(self, done):
+        try:
+            self.collect()
+        except Exception as e:
+            log("state:", repr(e))
+        finally:
+            done.set()
+
+    def collect(self):
+        """Shared between phones, so small boards aren't kept busy."""
+        with self.gathering:
             waiting = self.cache.get("darts", {}).get("running") and not self.cache["darts"].get("board")    # someone is signing in: answer quicker
             if self.cache and time.monotonic() - self.cache_at < (0.8 if waiting or self.darts.power else 2):
                 return self.cache

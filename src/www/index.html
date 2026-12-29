@@ -173,6 +173,7 @@ const inSettings=()=>view.startsWith('set');
 function setMenu(open){const l=open?'Close settings':'Settings';if(menu.getAttribute('aria-label')!==l){menu.setAttribute('aria-label',l);menu.title=l;menu.innerHTML=open?CROSS:SLIDERS}}
 function render(){
   if(!S)return;
+  if(isLost())return showLost();
   const hot=S.mode==='hotspot';if(S.cabled&&view!=='bye')view='home';
   menu.hidden=hot||view==='next'||view==='bye'||view==='unplug';setMenu(inSettings());
   scene='ready';docked=false;
@@ -251,8 +252,11 @@ const isBoard=async(h,ms)=>{try{return(await get(`http://${h}/api/hello`,ms)).da
 /* the cable this page came in over was pulled out: carry on at the board's other address */
 let moving=false;
 async function follow(){
-  if(moving||!S)return;moving=true;
-  for(const h of [...S.links.map(l=>l.ip),S.host])if(h&&h!==location.hostname&&await isBoard(h,2500)){location.href=`http://${h}/`;return}
+  if(moving)return;moving=true;
+  alive=S?await isBoard(location.hostname,2500):await get('/api/hello',2500).then(h=>!!h.dartcraft).catch(()=>false);
+  if(alive||!S||!lostAt){moving=false;return}
+  for(const h of [...S.links.map(l=>l.ip),S.host,'192.168.4.1'])     /* the last one: on its own Wi-Fi again, after a reset */
+    if(h&&h!==location.hostname&&await isBoard(h,2500)){location.href=`http://${h}/`;return}
   moving=false;
 }
 
@@ -304,7 +308,8 @@ function homeView(){
   if(S.setup)return installView(S.setup);
   if(!d.running)return wait('Starting up','This can take 2 minutes after the power goes on.');
   if(d.busy&&!d.board&&d.signed_in)return linking(d);
-  if(d.busy)return wait(esc(d.busy),'This can take a minute or two.');
+  if(d.young&&d.board&&(!d.signed_in||!c||c.plugged<3))return wait('Starting up','Your board is getting ready.');
+  if(d.busy&&(d.signed_in&&d.board))return wait(esc(d.busy),'This can take a minute or two.');
   if(!d.signed_in){
     if(!d.login.active&&Date.now()-signAsked>9000){signAsked=Date.now();post('/api/signin').catch(()=>{})}
     if(signing?.back){if(Date.now()-signing.back<25000)return linking(d);keepSign(null);signNote='You\u2019re not signed in yet. Open the page again to finish.'}
@@ -429,7 +434,7 @@ const later={get(){try{return JSON.parse(localStorage.getItem('dc-later'))||{}}c
 function drawBanner(){
   const u=S?.facts?.update||{},l=later.get(),quiet=!S||S.setup||S.mode==='hotspot'||S.mode==='connecting'||['next','join','bye'].includes(view);
   if(updating&&(Date.now()-updating>300000||u.phase==='failed'&&!u.installing&&Date.now()-updating>8000))updating=0;
-  if(S?.setup)updating=S.setup.phase==='updating'?Date.now():0;    /* the setup page says it itself */
+  if(S?.setup&&!fails)updating=S.setup.phase==='updating'?Date.now():0;    /* the setup page says it itself */
   let h='';
   if(S?.setup){}else if(updating||u.installing)h='<div><p class="busy"><span class="spin"></span><span><b>Updating your board.</b> This takes about a minute. Please don\u2019t unplug it.</span></p></div>';
   else if(!quiet&&u.available&&!S.darts?.busy&&!(l.v===u.latest&&Date.now()-l.at<86400000))h=`<div><p><b>${u.phase==='failed'?'The update didn\u2019t work.':'An update is ready.'}</b> ${esc(u.phase==='failed'?u.message:u.notes)}</p><div class="acts"><button class="b sm" id="upgo">${u.phase==='failed'?'Try again':'Update now'}</button><button class="b alt sm" id="uplater">Later</button></div></div>`;
@@ -462,6 +467,8 @@ app.addEventListener('click',async e=>{
     return go('home')}
   if('scan' in d){b.disabled=true;b.textContent='Looking\u2026';return scan()}
   if(d.net){pick=d.net==='other'?null:S.networks[+d.net];return go('join')}
+  if('again' in d){during('[data-again]','Looking',()=>Promise.all([poll(true),new Promise(r=>setTimeout(r,1500))])).then(async()=>{   /* only reload when the board really answers: the browser's own error page has no way back */
+    if(lostAt&&await get('/api/hello',3000).then(h=>!!h.dartcraft).catch(()=>false))location.reload()});return}
   if('install' in d){b.disabled=true;if(await send('/api/install')){S.setup={...S.setup,phase:'installing',percent:0};last='';render()}else b.disabled=false;return}
   if('new' in d){b.disabled=true;return send('/api/board',{})}
   if(d.claim){const x=S.darts.claimable[+d.claim];if(await ask({t:`Use \u201c${x.name}\u201d on this board?`,p:'It stops working on the old computer.',y:'Use this one'})){b.disabled=true;send('/api/board',{id:x.id})}return}
@@ -505,11 +512,27 @@ async function scan(){try{S.networks=(await(await post('/api/scan')).json()).net
 
 /* ---------- keeps the page current, and finds the board again after it changes network */
 let timer=0;
-const get=(u,ms)=>fetch(u,{cache:'no-store',signal:AbortSignal.timeout?.(ms)}).then(r=>r.json());
+/* never waits longer than ms, also on a phone where a request hangs after the network went away */
+const get=(u,ms)=>{const c=new AbortController();let t;return Promise.race([fetch(u,{cache:'no-store',signal:c.signal}).then(r=>r.json()),new Promise((_,no)=>{t=setTimeout(()=>{no(Error('no answer'));c.abort()},ms)})]).finally(()=>clearTimeout(t))};
+/* ---------- the board doesn't answer: keep looking, and help when it takes long */
+let lostAt=0,polledAt=Date.now(),alive=false;
+function lostView(){
+  const t=Date.now()-lostAt,ip=S?.links?.find(l=>l.ip&&l.ip!==location.hostname)?.ip;scene='wait';
+  if(alive)return wait('Starting up','Your board is on. This can take 2 minutes.');
+  return `<h1>Looking for your board</h1>${t<180000?`<p class="dim">This page comes back by itself as soon as your board answers.</p>`:
+  `<p class="dim">It\u2019s taking longer than usual. This page keeps looking.</p><ul class="list num"><li><div>Check the power<span>. The board needs to be plugged in and switched on</span></div></li><li><div>Check your Wi-Fi<span>. Your phone or computer needs to be on the same Wi-Fi as the board</span></div></li><li><div>Unplug the board<span>, wait 10 seconds, plug it back in and give it 2 minutes</span></div></li></ul>`}
+  ${t<60000?'':'<button class="b" data-again>Try again</button>'}${t>=180000&&ip?`<p class="dim small" style="margin:12px 0 0;text-align:center">You can also try <a href="http://${esc(ip)}/">http://${esc(ip)}</a>.</p>`:''}`;
+}
+const isLost=()=>lostAt&&!['next','bye','join'].includes(view)&&!updating&&(!S||Date.now()-lostAt>=9000);
+function showLost(){
+  if(!isLost())return;
+  const h=lostView();document.body.className='';drawArt();if(h!==last){last=h;app.innerHTML=h;showPending()}
+}
 async function poll(now){
   clearTimeout(timer);
   if(!document.hidden||now||signing){
-    try{const n=await get('/api/state',view==='next'?3000:9000);if(joining)joining.gone=false;
+    let answered=false;polledAt=Date.now();
+    try{const n=await get('/api/state',view==='next'?3000:lostAt?6000:9000);answered=true;polledAt=Date.now();if(lostAt){lostAt=0;alive=false;last=''}if(joining)joining.gone=false;
       if(!S||S.clock===undefined){post('/api/clock',{now:Date.now(),tz:Intl.DateTimeFormat().resolvedOptions().timeZone}).catch(()=>{})}
       n.clock=1;fails=0;
       if(S&&n.version!==S.version){try{sessionStorage.setItem('dc-new',n.version)}catch{}return location.reload()}   /* the board was updated: get its new page */
@@ -517,17 +540,25 @@ async function poll(now){
       if(!joining&&view==='home'&&n.mode==='hotspot'&&!n.cabled&&n.error&&n.target){pick=n.networks.find(x=>x.ssid===n.target)||null;if(pick){joining={ssid:n.target,pick,hot:true};view='join'}}   /* a fresh page after a wrong password */
       if(signing&&n.darts?.signed_in){keepSign(null);signNote='';const w=signWin;signWin=null;if(w)setTimeout(()=>{try{w.close()}catch{}},1200)}   /* brings this page back to the front where the phone allows it */
       if(view==='next'){if(n.mode==='connecting')joining.seen=true;else if(n.error){pick=joining.pick;view='join'}else if(n.mode==='online'&&(joining.seen||Date.now()-joining.at>6000&&link('wifi')?.name===joining.ssid))view=link('ethernet')&&link('wifi')?'unplug':'home'}
-      if(view==='bye'&&note==='restart'&&joining===null&&Date.now()-byeAt>40000)view='home';
+      if(view==='bye'&&note!=='off'&&byeAt&&(byeGone||Date.now()-byeAt>90000)){view='home';joining=null;onCable=false}      /* it went away and is back */
       welcome();render();drawBanner();
-    }catch{if(view==='next'){joining.gone=joining.seen=true;seek()}fails++;drawBanner();if(fails>1&&!updating&&view!=='next'&&view!=='bye')follow();if(!S||!updating&&fails>3&&view==='home'){app.innerHTML=wait('Looking for your board','Check that it\u2019s plugged in and your phone is on the same Wi-Fi.');scene='lost';drawArt();last=''}}
+    }catch(e){if(!answered){
+      if(view==='next'){joining.gone=joining.seen=true;seek()}
+      if(view==='bye')byeGone=true;
+      fails++;lostAt=lostAt||Date.now();drawBanner();
+      if(view==='bye'&&note==='restart'&&Date.now()-byeAt>120000)view='home';
+      if(fails>1&&!updating&&view!=='next'&&!(view==='bye'&&note==='off'))follow();
+      showLost()}else console.error(e)}
   }
-  timer=setTimeout(poll,view==='next'?2000:signing||S?.power?.phase||S?.setup||S?.check?.running||S?.darts?.running&&!S.darts.board?1000:3000);
+  clearTimeout(timer);timer=setTimeout(poll,view==='next'?2000:signing||S?.power?.phase||S?.setup||S?.check?.running||S?.darts?.running&&!S.darts.board?1000:3000);
 }
 setInterval(()=>{if(S?.setup?.phase==='installing'&&!document.hidden)drawPercent()},60);
 /* first time on the home Wi-Fi: say so */
 function welcome(){try{const w=S.links.find(x=>x.type==='wifi');if(S.mode!=='online'||!w||sessionStorage.getItem('dc-hi'))return;sessionStorage.setItem('dc-hi',1);if(S.darts&&!S.darts.calibrated&&!S.darts.board&&view==='home')say('Connected to '+w.name+'.')}catch{}}
-let byeAt=0;new MutationObserver(()=>{if(view==='bye'&&!byeAt)byeAt=Date.now();if(view!=='bye')byeAt=0}).observe(app,{childList:true});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){cameBack();poll(true)}});addEventListener('focus',cameBack);addEventListener('pageshow',cameBack);
+let byeAt=0,byeGone=false;new MutationObserver(()=>{if(view==='bye'&&!byeAt)byeAt=Date.now();if(view!=='bye'){byeAt=0;byeGone=false}}).observe(app,{childList:true});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){cameBack();poll(true)}});addEventListener('focus',cameBack);addEventListener('pageshow',e=>{cameBack();if(e.persisted)poll(true)});addEventListener('online',()=>poll(true));
+/* whatever happens to the timer above, a page that is open keeps asking */
+setInterval(()=>{if(document.hidden)return;if(Date.now()-polledAt>14000)poll(true);showLost()},5000);
 try{const v=sessionStorage.getItem('dc-new');if(v){sessionStorage.removeItem('dc-new');say('Now on version '+v.replace(/-beta\.(\d+)$/,' beta $1')+'.')}}catch{}
 drawArt();poll(true);
 </script></body></html>

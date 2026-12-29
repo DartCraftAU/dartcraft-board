@@ -76,6 +76,7 @@ class Darts:
         self.was_down, self.back_at = False, -1e9
         self.answered, self.answered_at = False, time.monotonic()   # the last answers, for the light in the button
         self.last_state, self.last_cams = {}, None
+        self.up_since = None                # Autodarts answers since
 
     # ---- is someone playing?
     def watch(self):
@@ -187,8 +188,9 @@ class Darts:
     def state(self):
         code, user = api("GET", "/api/user", timeout=5)
         if code != 200 or not isinstance(user, dict):
-            self.answered = False
+            self.answered, self.up_since = False, None
             return {"running": False, "busy": self.busy, "error": self.error}
+        self.up_since = self.up_since or time.monotonic()
         system = obj(api("GET", "/api/system", timeout=5)[1])
         status, login = obj(system.get("status")), obj(user.get("login"))
         board = obj(obj(system.get("config")).get("auth")).get("boardId") or ""
@@ -197,7 +199,8 @@ class Darts:
                          "code": login.get("userCode") or "", "error": login.get("error") or ""},
                "board": board, "pending": bool(status.get("setupPending")),
                "calibrated": bool(status.get("calibrated")) and not read_json(CAMFILE).get("recalibrate"),
-               "busy": self.busy, "error": self.error, "playing": self.playing()}
+               "busy": self.busy, "error": self.error, "playing": self.playing(),
+               "young": time.monotonic() - self.up_since < 25 * SPEED}      # just started: the account and cameras may still be on their way
         if out["calibrated"] and self.failed_before_first:      # sorted out since, for example in the board manager
             self.error = out["error"] = ""
             self.failed_before_first = False
@@ -467,6 +470,8 @@ class Darts:
                     log("nobody has played for", auto_sleep(), "minutes")
                     self.sleep()
                     continue
+                if not (s["signed_in"] and s["board"]):
+                    continue                # one thing at a time: first the account, then the cameras
                 cams = self.cameras()       # a new, missing or swapped camera is checked by itself
                 seen = read_json(CAMFILE)
                 if cams and cams["real"] and (self.needs_choosing(cams) and seen.get("plugged") != cams["real"]
