@@ -46,6 +46,22 @@ def ip_of(dev):
     return m.group(1) if m else ""
 
 
+def own_name():
+    """The name this board really has on the network: with cable and Wi-Fi both in, it can take itself for a second board."""
+    m = re.search(r'"([^"]+)"', run("busctl", "--timeout=3", "call", "org.freedesktop.Avahi", "/", "org.freedesktop.Avahi.Server", "GetHostName", timeout=6)[1])
+    return m.group(1) if m else ""
+
+
+def answer_for_itself():
+    """Each connection answers only for its own address, so the Wi-Fi address keeps working once the cable is pulled out."""
+    for name, value in (("arp_ignore", "1"), ("arp_announce", "2")):
+        try:
+            with open("/proc/sys/net/ipv4/conf/all/" + name, "w") as f:
+                f.write(value)
+        except OSError as e:
+            log("network:", repr(e))
+
+
 def security_kind(s):
     if not s or s == "--":
         return "open"
@@ -85,6 +101,8 @@ class Network:
         self.request = None
         self.open_now = threading.Event()
         self.last_use = self.opened = self.retry_at = 0.0
+        self.cable_seen = -1e9      # when a page was last open over the cable while the hotspot was up
+        self.name, self.name_at, self.name_of, self.name_fixed = CFG["hostname"], 0.0, None, False
         self.tick = time.monotonic()
         self.offline_since, self.was_online = time.monotonic(), False
         self.radio = threading.Lock()
@@ -143,6 +161,7 @@ class Network:
             self.retry_at = time.monotonic() + 30
             return False
         self.mode, self.forced, self.opened = "hotspot", forced, time.monotonic()
+        self.name, self.name_of = CFG["hostname"], None
         log("hotspot open", "(asked for)" if forced else "(no network)")
         return True
 
@@ -239,14 +258,14 @@ class Network:
                 log("hotspot dropped, opening it again")
                 if not self.open_hotspot(self.forced):
                     self.mode, self.offline_since = "offline", now
+            elif idle > 20 * self.scale and any(d["type"] == "ethernet" for d in up) and (not self.forced or now - self.cable_seen < 15):
+                log("network cable connected, closing the hotspot")
+                self.close_hotspot()
+                self.join_saved()
             elif self.forced:
                 if idle > FORCED_FOR * self.scale:
                     self.close_hotspot()
                     self.join_saved()
-            elif idle > 20 * self.scale and any(d["type"] == "ethernet" for d in up):
-                log("network cable connected, closing the hotspot")
-                self.close_hotspot()
-                self.join_saved()
             elif idle > RETRY_SAVED * self.scale and self.saved():
                 self.close_hotspot()    # the router may be back after a power cut
                 if not self.join_saved():
@@ -254,7 +273,7 @@ class Network:
             return
         if up:
             self.mode, self.offline_since, self.was_online = "online", None, True
-            return
+            return self.keep_name(up, now)
         self.mode = "offline"
         if self.offline_since is None:
             self.offline_since = now
@@ -264,12 +283,27 @@ class Network:
         if now - self.offline_since > grace * self.scale:
             self.open_hotspot(False)
 
+    def keep_name(self, up, now):
+        """The page shows the board's real name. A name lost to its own second connection is taken back when that is gone."""
+        of = sorted(d["dev"] for d in up)
+        if of != self.name_of:
+            self.name_of, self.name_at, self.name_fixed = of, now + 10 * self.scale, False
+        elif now >= self.name_at:
+            self.name_at = now + 60 * self.scale
+            name = own_name()
+            if name and name != CFG["hostname"] and len(up) == 1 and not self.name_fixed:
+                log("asking for the name", CFG["hostname"], "again, now", name)
+                self.name_fixed, self.name_at = True, now + 10 * self.scale     # once: there may really be a second board
+                run("systemctl", "restart", "avahi-daemon")
+            self.name = name or CFG["hostname"]
+
     @property
     def scale(self):
         from common import SPEED
         return SPEED
 
     def loop(self):
+        answer_for_itself()
         nm("connection", "delete", AP)
         nm("connection", "delete", NEW)
         if os.path.exists(os.path.join(STATE, "open-hotspot")):   # unplugged three times in a row

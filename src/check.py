@@ -25,7 +25,8 @@ SLOW_NEAR = 300         # ms to the first server on the way
 LOST = 0.15             # share of tries without an answer
 SLOW_DOWN = 5           # Mbit a second
 SLOW_CAMERA = 0.8       # share of the speed Autodarts asks for
-TOO_HOT = 80            # degrees C
+WARM = 70               # degrees C: the BTT Pi starts slowing itself down about here
+TOO_HOT = 80
 
 
 def item(name, ok, value, fix=""):
@@ -212,6 +213,8 @@ class Check:
     def cameras(self):
         d = self.darts
         slept, was_on = d.asleep, d.running()
+        if not d.installed():
+            return [item("Autodarts", None, "Not installed yet", "")]
         if was_on is None and not slept:
             return [item("Autodarts", False, "Not running", "In Settings, open Autodarts and tap Restart Autodarts. Then check again.")]
         if not was_on:
@@ -255,8 +258,7 @@ class Check:
             ready = s["signed_in"] and s["board"] and s["calibrated"]
             out.append(item("Autodarts", bool(ready), "Ready" if ready else "Not signed in" if not s["signed_in"] else "No board" if not s["board"] else "Not calibrated",
                             "Go to the start page and finish the setup there."))
-        if f["temp"]:
-            out.append(item("Temperature", f["temp"] < TOO_HOT, f"{f['temp']} \u00b0C", "Make sure nothing covers the vents on the processing unit, and keep it away from heaters."))
+        out.append(self.heat())
         out.append(item("Memory card space", f["disk_free"] >= 1, f"{f['disk_free']} GB free", "The card is nearly full. Send us these results so we can help."))
         if f["mem"] > 90:
             out.append(item("Memory", False, f"{f['mem']}% used", "Restart the board."))
@@ -265,6 +267,22 @@ class Check:
         if run("timedatectl", "show", "-p", "NTPSynchronized", "--value", timeout=5)[1].strip() == "no":
             out.append(item("Clock", False, "Not set", "Restart the board. The clock sets itself once the board is online."))
         return out
+
+    def heat(self):
+        seen, slowed = [], False
+        for _ in range(5):
+            v = self.care.temperature()
+            if v:
+                seen.append(v)
+            slowed = self.care.slowed() or slowed
+            nap(1)
+        if not seen:
+            return item("Temperature", None, "Couldn\u2019t be measured")
+        v = round(statistics.median(seen))
+        word = ", too hot" if v >= TOO_HOT else ", getting warm" if v >= WARM else ""
+        return item("Temperature", v < WARM, f"{v} \u00b0C{word}" + (", slowed down to cool" if slowed else ""),
+                    "Make sure nothing covers the vents on the processing unit, and keep it away from heaters and direct sun." +
+                    (" Turn the kit off until it has cooled down." if v >= TOO_HOT else ""))
 
     # ---- for the email. No names, no addresses, no passwords
     def text(self):

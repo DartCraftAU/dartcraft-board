@@ -7,6 +7,7 @@ from common import CFG, HERE, PRODUCT, STATE, log, nap, read, read_json, run, wr
 INSTALLER = "https://autodarts.sh"
 UPDATER = os.path.join(HERE, "system", "dartcraft-update")
 BETA = os.path.join(STATE, "beta")                  # there when beta versions are switched on
+THERMAL = os.environ.get("DC_THERMAL", "/sys/class/thermal")
 NO_AUTO = os.path.join(STATE, "no-auto-update")     # there when the owner switched automatic board updates off
 SYSTEM_UPDATE = os.path.join(HERE, "system", "system-update")
 AUTODARTS_UPDATE = os.path.join(HERE, "system", "autodarts-update")
@@ -48,6 +49,12 @@ def wanted(new, now):
     if order(new) == (-1,):
         return False
     return order(new) > order(now) or ("-beta" in now and "-beta" not in new and not os.path.exists(BETA))
+
+
+def lower(new, now):
+    """Is this an older version than the one in use?"""
+    number = lambda v: [int(x) for x in re.findall(r"\d+", v.partition("-")[0])]
+    return number(new) < number(now) or (number(new) == number(now) and "-beta" in new and "-beta" not in now)
 
 
 def system_summary(lines):
@@ -117,7 +124,7 @@ class Care:
                 "autodarts": self.version,
                 "auto": run("systemctl", "is-enabled", "-q", "dartcraft-autodarts-update.timer")[0] == 0,
                 "ssh": run("systemctl", "is-active", "-q", "ssh.service")[0] == 0,
-                "temp": round(int(read("/sys/class/thermal/thermal_zone0/temp", "0").strip() or 0) / 1000),
+                "temp": self.temperature(),
                 "mem": round(100 * (1 - mem.get("MemAvailable", 0) / max(1, mem.get("MemTotal", 1)))),
                 "disk_free": round(disk.free / 1e9, 1),
                 "power_low": self.power_low(),
@@ -143,6 +150,30 @@ class Care:
         return {"latest": up.get("latest"), "notes": up.get("notes") or "", "message": up.get("message") or "", "phase": up.get("phase"),
                 "error": up.get("error") or "", "age": max(0, round(now - up["checked"])) if up.get("checked") else None,
                 "installing": installing, "available": bool(CFG["update_url"]) and wanted(up.get("latest"), read(HERE + "/VERSION").strip())}
+
+    @staticmethod
+    def temperature():
+        """The processor's temperature in degrees C, or 0 when there is no believable reading: the BTT Pi's chip now and then
+        says -60 or 267."""
+        zones = sorted(glob.glob(THERMAL + "/thermal_zone*"), key=lambda z: ("cpu" not in read(z + "/type"), z))
+        for zone in zones:
+            try:
+                now = round(int(read(zone + "/temp")) / 1000)
+            except ValueError:
+                continue
+            return now if 0 < now < 125 else 0      # not the next zone: that is another part of the chip
+        return 0
+
+    @staticmethod
+    def slowed():
+        """The processor is running slower to cool down."""
+        for part in glob.glob(THERMAL + "/cooling_device*"):
+            if "cpu" in read(part + "/type") and read(part + "/cur_state", "0").strip() not in ("", "0"):
+                return True
+        if not shutil.which("vcgencmd"):
+            return False
+        m = re.search(r"0x([0-9a-fA-F]+)", run("vcgencmd", "get_throttled")[1])
+        return bool(m and int(m.group(1), 16) & 0x8)        # a Raspberry Pi 3B+ does this from 60 degrees
 
     @staticmethod
     def power_low():
@@ -275,15 +306,22 @@ class Care:
         return run("systemctl", "enable", "--now", "ssh.service")[0] == 0, "Remote login is on. Turn it off when you\u2019re done."
 
     def factory_reset(self):
-        """Back to the way it left the workshop: no Wi-Fi, no account, no calibration."""
+        """Back to the way it left the workshop: no Wi-Fi, no account, no calibration, no Autodarts."""
         log("factory reset")
         autodarts_service("stop")
         u = account()
         for d in ([u.pw_dir + "/.config/autodarts", u.pw_dir + "/.local/state/autodarts"] if u else []):
             shutil.rmtree(d, ignore_errors=True)
+        if u:           # the next owner installs it from Autodarts, the same as with a new kit
+            autodarts_service("disable")
+            shutil.rmtree(u.pw_dir + "/.local/share/autodarts", ignore_errors=True)
+            for f in (".local/bin/autodarts", ".local/bin/ad", ".config/systemd/user/autodarts.service"):
+                if os.path.lexists(os.path.join(u.pw_dir, f)):
+                    os.remove(os.path.join(u.pw_dir, f))
         for s in self.net.saved():
             run("nmcli", "connection", "delete", s["uuid"])
-        for f in ("cameras.json", "kit.json", "no-auto-update", "no-auto-sleep", "auto-sleep.json", "beta", "button-light.json"):
+        for f in ("cameras.json", "kit.json", "no-auto-update", "no-auto-sleep", "auto-sleep.json", "beta", "button-light.json", "first-update", "autodarts-installing",
+                  "autodarts-previous", "autodarts-skip", "autodarts-update-pending", "autodarts-update-looked"):
             if os.path.exists(os.path.join(STATE, f)):
                 os.remove(os.path.join(STATE, f))
         run("systemctl", "disable", "ssh.service", "ssh.socket")

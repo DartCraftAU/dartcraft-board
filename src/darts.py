@@ -70,6 +70,7 @@ class Darts:
         self.seen, self.active_at, self.thrown_at = None, time.monotonic(), None    # just switched on counts as about to play
         self.failed_before_first = False    # calibration failed on a board that never had one
         self.service = lambda verb: False   # set by board.py: starts and stops Autodarts itself
+        self.installed = lambda: True       # set by board.py: a new board has no Autodarts until its owner installs it
         self.asleep, self.power = os.path.exists(ASLEEP), ""        # power: "sleeping" or "waking" while that is going on
         self.was_down, self.back_at = False, -1e9
         self.answered, self.answered_at = False, time.monotonic()   # the last answers, for the light in the button
@@ -119,7 +120,7 @@ class Darts:
 
     def sleep(self):
         """Cameras off. Autodarts itself stays on, so waking is quick and playing from its website works."""
-        if not self.lock.acquire(blocking=False):
+        if not self.installed() or not self.lock.acquire(blocking=False):
             return
         try:
             self.power, self.error = "sleeping", ""
@@ -137,7 +138,7 @@ class Darts:
             self.lock.release()
 
     def wake_up(self):
-        if not self.lock.acquire(blocking=False):
+        if not self.installed() or not self.lock.acquire(blocking=False):
             return
         try:
             self.power, self.error, began = "waking", "", time.monotonic()
@@ -427,6 +428,9 @@ class Darts:
                 s = self.state()
                 if not s["running"] and self.asleep:
                     self.down_since = None
+                    continue
+                if not s["running"] and not self.installed():
+                    self.down_since = None      # a new board: the owner installs it during setup
                     continue
                 if not s["running"]:
                     now = time.monotonic()

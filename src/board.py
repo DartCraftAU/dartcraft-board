@@ -8,7 +8,7 @@ import json, os, re, socket, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-import button, care, check, darts, network
+import button, care, check, darts, first, network
 from common import CFG, HERE, PRODUCT, STATE, SUPPORT, log, nap, read, unit_id
 
 PORT = int(os.environ.get("DC_PORT", "80"))
@@ -32,6 +32,9 @@ class Board:
         self.internet = None
         self.button = button.Button(self.net, self.darts, self.care, lambda: self.internet)
         self.check = check.Check(self.net, self.darts, self.care)
+        self.first = first.First(self.net, lambda: self.internet, self.fresh)
+        self.darts.installed = self.first.ready
+        self.button.installing = lambda: self.first.phase in ("updating", "installing")
         self.last_view = 0.0
         self.lock = threading.Lock()
         self.cache, self.cache_at = {}, 0.0
@@ -45,12 +48,13 @@ class Board:
                 return self.cache
             n = self.net
             nets = [{"type": d["type"], "ip": network.ip_of(d["dev"]), "name": re.sub(r"^Wi-Fi ", "", d["con"])} for d in network.links()]
-            s = {"id": self.id, "version": VERSION, "host": CFG["hostname"] + ".local", "hotspot": CFG["hotspot"],
+            s = {"id": self.id, "version": VERSION, "host": n.name + ".local", "hotspot": CFG["hotspot"],
                  "play": CFG["play_url"], "help": CFG["help_url"], "mode": n.mode, "links": nets, "networks": n.networks,
                  "error": n.error, "target": n.target, "internet": self.internet, "note": self.darts.cam_note}
             if n.mode == "hotspot":
                 s["hotspot_password"] = CFG["hotspot_password"]     # for "join it again": whoever sees this is already on it
             else:
+                s["setup"] = self.first.view()
                 s["darts"] = self.darts.state()
                 c = self.darts.cameras() if s["darts"]["running"] else None
                 s["cams"] = c and {"count": len(c["ids"]), "plugged": len(c["real"]), "gone": c["gone"], "size": c["size"], "live": c["live"], "fps": c["fps"]}
@@ -62,7 +66,7 @@ class Board:
 
     def busy(self):
         """Not a good moment for an automatic update: someone is playing, setting up, or has the page open."""
-        return bool(self.net.mode in ("hotspot", "connecting") or not self.darts.quiet() or self.darts.busy or self.darts.power or self.care.job.running
+        return bool(not self.first.ready() or self.net.mode in ("hotspot", "connecting") or not self.darts.quiet() or self.darts.busy or self.darts.power or self.care.job.running
                     or (self.last_view and time.monotonic() - self.last_view < 300))
 
     def fresh(self):
@@ -128,6 +132,10 @@ class Handler(BaseHTTPRequestHandler):
         return (host == self.connection.getsockname()[0] or host in ("localhost", me)
                 or bool(re.fullmatch(re.escape(me) + r"(-\d+)?\.local", host)))   # -2 when there are two boards
 
+    def cabled(self):
+        """The hotspot is open, but this page came in over a network cable."""
+        return self.board.net.mode == "hotspot" and self.connection.getsockname()[0] not in (network.AP_IP, "127.0.0.1")
+
     def file(self, name, ctype, **headers):
         try:
             with open(os.path.join(WWW, name), "rb") as f:
@@ -145,11 +153,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"dartcraft": b.id, "mode": b.net.mode, "version": VERSION, "busy": b.busy()}, Access_Control_Allow_Origin="*")
         if self.ours():
             if path in FILES:
-                b.net.last_use = time.monotonic()
+                if not self.cabled():
+                    b.net.last_use = time.monotonic()
                 # The page asks for pictures with the version in the address, so phones can keep them
                 keep = {"Cache_Control": "max-age=31536000, immutable"} if "?v=" in self.path and path != "/" else {}
                 return self.file(*FILES[path], **keep)
             if path == "/api/state":
+                if self.cabled():       # the network thread now closes the hotspot, unless a phone is busy on it
+                    b.net.cable_seen = time.monotonic()
+                    return self.send(200, {**{k: v for k, v in b.state().items() if k != "hotspot_password"}, "cabled": True})
                 return self.send(200, b.state())
             if path == "/report" and b.net.mode != "hotspot":
                 return self.send(200, (b.care.report() + (f"\n===== Check =====\n{b.check.view()['text']}\n" if b.check.items and not b.check.running else "")).encode(), "text/plain; charset=utf-8",
@@ -169,7 +181,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.send(400, {"error": "Bad request"})
         b, path = self.board, self.path.split("?")[0]
-        b.net.last_use = time.monotonic()
+        if not self.cabled():
+            b.net.last_use = time.monotonic()
         b.fresh()
         if path == "/api/touch":
             return self.send(200, {})
@@ -180,8 +193,8 @@ class Handler(BaseHTTPRequestHandler):
             req, err = check_wifi(body)
             if err:
                 return self.send(400, {"error": err})
-            if b.net.mode == "connecting" or b.net.request:
-                return self.send(409, {"error": "Already connecting. Please wait a moment."})
+            if b.net.mode == "connecting" or b.net.request or self.cabled():
+                return self.send(409, {"error": "One moment, still busy. Please try again."})
             b.net.error, b.net.request = None, req
             return self.send(200, {})
         if b.net.mode == "hotspot":     # a stranger on the hotspot can set up Wi-Fi and nothing else
@@ -210,6 +223,10 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(0.4)
             b.fresh()
             return self.send(200, {})
+        if path in ("/api/first", "/api/install"):
+            ok = b.first.begin() if path == "/api/first" else b.first.install()
+            b.fresh()
+            return self.send(200, {}) if ok else self.send(409, {"error": "One moment, still busy. Please try again."})
         if path == "/api/do":
             ok, msg = b.care.act(str(body.get("what") or ""), body)
             if ok and body.get("what") == "auto-sleep":
@@ -231,7 +248,7 @@ def main():
     b = Handler.board = Board()
     os.makedirs(STATE, exist_ok=True)
     server = Server(("0.0.0.0", PORT), Handler)
-    for work in (b.net.loop, b.watch_internet, b.darts.loop, b.button.loop,
+    for work in (b.net.loop, b.watch_internet, b.darts.loop, b.button.loop, b.first.loop,
                  lambda: care.light(b.net), care.tidy_card, care.finish_update, lambda: tell_systemd(b.net)):
         threading.Thread(target=work, daemon=True).start()
     log("DartCraft board", b.id, "software", VERSION)

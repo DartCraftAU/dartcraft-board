@@ -3,6 +3,7 @@
 #   sudo dartcraft-image
 # The board itself isn't changed. Wi-Fi, Autodarts account, calibration, passwords, keys and logs stay
 # out of the image, and it is checked for them before it is finished. Needs about 8 GB free.
+# Autodarts itself stays out too: its terms don't allow passing it on. Owners install it during setup.
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "Run: sudo dartcraft-image"; exit 1; }
 START=$(date +%s)
@@ -66,6 +67,9 @@ rsync -aHAXx --numeric-ids \
   --include='/var/log/**/' --exclude='/var/log/**' --include='/var/log.hdd/**/' --exclude='/var/log.hdd/**' \
   --exclude='/var/lib/dartcraft/*' --exclude='/root/.*' --exclude="/$H/.ssh" --exclude="/$H/.cache" \
   --exclude="/$H/.*_history" --exclude="/$H/.lesshst" --exclude="/$H/.wget-hsts" --exclude="/$H/.python_history" \
+  --exclude="/$H/.local/share/autodarts" --exclude="/$H/.local/share/autodarts.*" --exclude="/$H/.local/share/.autodarts*" \
+  --exclude="/$H/.local/bin/autodarts" --exclude="/$H/.local/bin/ad" --exclude="/$H/.config/systemd/user/autodarts.service" \
+  --exclude="/$H/.config/systemd/user/*.wants/autodarts.service" \
   --exclude="/$H/.config/autodarts/*" --exclude="/$H/.local/state/autodarts/*" \
   "${SRC%/}/" "$R/" || [ $? -eq 24 ]
 if [ "${BOOT%/}" = "${SRC%/}/boot" ]; then find "$R/boot" -mindepth 1 -delete; fi
@@ -111,6 +115,8 @@ for f in "$R"/etc/ssh/ssh_host_* "$R"/etc/NetworkManager/system-connections/* "$
          "$R/$H"/.config/autodarts/* "$R/$H"/.local/state/autodarts/* "$R/$H/.ssh" "$R/$H"/.*_history "$R"/root/.bash_history "$R"/root/.ssh; do
   [ -e "$f" ] && bad+=("${f#"$R"}")
 done
+while IFS= read -r f; do bad+=("Autodarts: ${f#"$R"}"); done < <(find "$R/home" "$R/root" "$R/opt" "$R/usr/local" -iname '*autodarts*' ! -type d \
+  ! -path "$R/opt/dartcraft/*" 2>/dev/null | head -5)
 grep -qE '^WIFI_PASSWD=.?[^'"'"'"[:space:]]' "$B/system.cfg" 2>/dev/null && bad+=("Wi-Fi password in system.cfg")
 # This board's real secrets must not appear anywhere in the copy
 SECRETS=$(mktemp); chmod 600 "$SECRETS"

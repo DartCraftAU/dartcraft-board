@@ -66,25 +66,12 @@ rfkill unblock wifi 2>/dev/null || true
 sed -i 's/^#\?publish-aaaa-on-ipv4=.*/publish-aaaa-on-ipv4=no/' /etc/avahi/avahi-daemon.conf || true
 systemctl enable --now avahi-daemon >/dev/null 2>&1; systemctl restart avahi-daemon || true
 
-step "4 of 6  Installing Autodarts"
+step "4 of 6  Making a place for Autodarts"
+# Autodarts itself is NOT installed here and never goes on a card: its terms don't allow passing it on.
+# The owner installs it from Autodarts with the Install now button during setup.
 id "$AD_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$AD_USER"
 usermod -aG video "$AD_USER"
-AD_HOME=$(getent passwd "$AD_USER" | cut -d: -f6); AD_UID=$(id -u "$AD_USER")
 loginctl enable-linger "$AD_USER" || problem "Autodarts may not start by itself"
-for _ in $(seq 30); do [ -S "/run/user/$AD_UID/bus" ] && break; sleep 1; done
-as_user() { runuser -u "$AD_USER" -- env HOME="$AD_HOME" USER="$AD_USER" LOGNAME="$AD_USER" XDG_RUNTIME_DIR="/run/user/$AD_UID" PATH="$AD_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" NO_COLOR=1 "$@"; }
-if [ ! -x "$AD_HOME/.local/share/autodarts/autodarts" ]; then
-  for n in 1 2 3; do
-    as_user bash -c 'cd ~ && set -o pipefail; curl -fsSL https://autodarts.sh | bash -s -- --headless' </dev/null && break
-    echo "Try $n did not work"; sleep 10
-  done
-fi
-if [ -x "$AD_HOME/.local/share/autodarts/autodarts" ]; then
-  as_user systemctl --user is-enabled -q autodarts.service 2>/dev/null || as_user "$AD_HOME/.local/bin/autodarts" service install </dev/null || true
-  as_user systemctl --user enable --now autodarts.service || problem "the Autodarts service did not start"
-else
-  problem "Autodarts did not install"
-fi
 
 step "5 of 6  Installing the DartCraft software"
 python3 - "$UPDATE_URL" "$HOTSPOT" "$HOTSPOT_PASSWORD" "$HOSTNAME_" "$AD_USER" <<'PY'
@@ -112,8 +99,6 @@ rm -rf "$T"
 step "6 of 6  Checking"
 ok=no; for _ in $(seq 30); do curl -fs -o /dev/null http://127.0.0.1/api/hello && { ok=yes; break; }; sleep 2; done
 [ $ok = yes ] || problem "the setup page does not answer"
-ok=no; for _ in $(seq 45); do curl -fs -o /dev/null http://127.0.0.1:3180/api/system && { ok=yes; break; }; sleep 2; done
-[ $ok = yes ] || problem "Autodarts does not answer"
 nmcli -t -f TYPE device | grep -qx wifi || problem "no Wi-Fi adapter found"
 sync
 if [ ${#PROBLEMS[@]} -gt 0 ]; then

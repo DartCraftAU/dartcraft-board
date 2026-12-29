@@ -56,7 +56,10 @@ newest() {
   curl -fsSL -m 20 "$NEWEST" 2>/dev/null | grep -oE 'autodarts_[0-9]+\.[0-9]+\.[0-9]+[^_"/]*_linux' | head -1 | sed -E 's/^autodarts_//; s/_linux$//'
 }
 
-[ -x "$BIN" ] || { echo "Autodarts is not installed"; exit 1; }
+if [ ! -x "$BIN" ]; then
+  echo "Autodarts is not installed"
+  if [ -n "${1:-}" ]; then exit 1; else exit 0; fi       # a new board: nothing to do until its owner installs it
+fi
 lock || { echo "Autodarts is already being updated. Try again in a few minutes"; exit 1; }
 
 if [ "${1:-}" = "--back" ]; then

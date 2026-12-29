@@ -24,6 +24,7 @@ header div{height:68px;padding:8px 24px 0;display:flex;justify-content:space-bet
 .kit.fit{--w:min(104vw,420px);--w:min(104cqw,700px,calc((100cqh - 84px)*1.1));top:calc(56px + (100% - 84px - var(--w))/2)}
 .cable,.cable img{position:absolute;inset:0}.cable img{object-fit:cover;object-position:42% 45%}
 .turn{animation:s 2s linear infinite}
+.pct{position:absolute;left:50%;top:50%;width:34%;height:34%;margin:-17% 0 0 -17%;border-radius:50%;background:rgba(17,20,23,.88);color:#fff;display:flex;align-items:baseline;justify-content:center;align-content:center;flex-wrap:wrap;font:600 calc(var(--w)*.115)/1 Instrument,system-ui,sans-serif}.pct small{font-size:.5em;margin-left:.08em}
 
 main{background:#fff;border-radius:28px 28px 0 0;padding:28px 24px max(24px,env(safe-area-inset-bottom));position:relative;flex:none;width:100%}
 .short #art{flex:none;height:230px}.short main{flex:1}
@@ -172,11 +173,11 @@ const inSettings=()=>view.startsWith('set');
 function setMenu(open){const l=open?'Close settings':'Settings';if(menu.getAttribute('aria-label')!==l){menu.setAttribute('aria-label',l);menu.title=l;menu.innerHTML=open?CROSS:SLIDERS}}
 function render(){
   if(!S)return;
-  const hot=S.mode==='hotspot';
-  menu.hidden=hot||view==='next'||view==='bye';setMenu(inSettings());
+  const hot=S.mode==='hotspot';if(S.cabled&&view!=='bye')view='home';
+  menu.hidden=hot||view==='next'||view==='bye'||view==='unplug';setMenu(inSettings());
   scene='ready';docked=false;
-  const h=view==='next'?nextView():view==='bye'?byeView():view==='join'?joinView():hot||view==='wifi'?wifiView(hot):inSettings()?settingsView():homeView();
-  document.body.className=inSettings()&&!hot?'plain':view==='join'?'short':docked?'dock':'';drawArt();
+  const h=view==='next'?nextView():view==='bye'?byeView():S.cabled?wait('Board found','Getting ready to carry on over the cable. This can take half a minute.'):view==='unplug'?unplugView():view==='join'?joinView():hot||view==='wifi'?wifiView(hot):inSettings()?settingsView():homeView();
+  document.body.className=inSettings()&&!hot?'plain':view==='join'?'short':docked?'dock':'';drawArt();drawPercent();
   if(h===last)return;
   const a=document.activeElement;if(last&&a&&a.tagName==='INPUT'&&a.type!=='checkbox'&&app.contains(a)&&view!=='join')return; /* never wipe what someone is typing */
   last=h;app.innerHTML=h;
@@ -194,9 +195,9 @@ function wifiView(hot){
   scene='wifi';
   const rows=S.networks.map((n,i)=>{const bad=n.security==='enterprise'||n.security==='unsupported';
     return `<li><button class="row" data-net="${i}" ${bad?'disabled':''}><span>${esc(n.ssid)}</span><span>${bad?'Not supported':(n.known?'Saved':'')+signal(n.signal)}</span></button></li>`}).join('');
-  return `${hot?steps(1):''}<h1>Choose your home Wi-Fi</h1><p class="dim">${hot?'Welcome to {{product}}. ':''}Pick the one your phone uses at home.</p>${errBox(S.error)}
+  return `${hot||!S.darts?.board?steps(1):''}<h1>Choose your home Wi-Fi</h1><p class="dim">${hot?'Welcome to {{product}}. ':''}Pick the one your phone uses at home.</p>${errBox(S.error)}
   ${rows?`<ul class="list">${rows}</ul>`:'<p>No networks found yet.</p>'}
-  <button class="b alt" data-net="other">My Wi-Fi isn\u2019t listed</button>${hot?'':'<button class="b alt" data-scan>Look again</button><button class="b alt" data-go="set-wifi">Cancel</button>'}`;
+  <button class="b alt" data-net="other">My Wi-Fi isn\u2019t listed</button>${hot?'':`<button class="b alt" data-scan>Look again</button><button class="b alt" data-go="${S.darts?.board?'set-wifi':'home'}">Cancel</button>`}`;
 }
 function joinView(){
   scene='wifi';
@@ -233,9 +234,31 @@ async function seek(){          /* is the board on the home Wi-Fi yet? */
 }
 setInterval(()=>{if(view==='next'&&S&&!document.hidden){if(joining.gone)seek();render()}},1500);
 
+/* ---------- set up over a network cable, for when the hotspot doesn't work out */
+let onCable=false;try{onCable=!!sessionStorage.getItem('dc-cable')}catch{}
+const link=t=>S.links.find(x=>x.type===t);
+function cableView(){
+  scene='wifi';
+  return `${steps(1)}<h1>Connected by cable</h1><p class="dim">Welcome to {{product}}. Move it to your Wi-Fi now, or keep using the cable.</p>
+  <button class="b" data-wifi>Choose Wi-Fi</button><button class="b alt" data-cable>Keep using the cable</button>`;
+}
+function unplugView(){
+  const w=link('wifi');if(!w||!link('ethernet')){view='home';return homeView()}
+  return `<h1>Connected to ${esc(w.name)}</h1><p class="dim">You can unplug the network cable now.</p>
+  <p class="dim">To open this page later, go to <b>${esc(S.host.replace(/-\d+(?=\.local$)/,''))}</b>${w.ip?`. If that doesn\u2019t load, use <b>${esc(w.ip)}</b>`:''}.</p><button class="b" data-moved>Carry on</button>`;
+}
+const isBoard=async(h,ms)=>{try{return(await get(`http://${h}/api/hello`,ms)).dartcraft===S.id}catch{return false}};
+/* the cable this page came in over was pulled out: carry on at the board's other address */
+let moving=false;
+async function follow(){
+  if(moving||!S)return;moving=true;
+  for(const h of [...S.links.map(l=>l.ip),S.host])if(h&&h!==location.hostname&&await isBoard(h,2500)){location.href=`http://${h}/`;return}
+  moving=false;
+}
+
 /* ---------- guided setup */
-const NAMES=['Wi-Fi','Account','Cameras','Calibrate'];
-const steps=n=>`<p class="steps"><span aria-hidden="true">${NAMES.map((t,i)=>`<i class="${i+1<n?'ok':i+1===n?'on':''}"></i>`).join('')}</span>Step ${n} of 4</p>`;
+const NAMES=['Wi-Fi','Autodarts','Account','Cameras','Calibrate'];
+const steps=n=>`<p class="steps"><span aria-hidden="true">${NAMES.map((t,i)=>`<i class="${i+1<n?'ok':i+1===n?'on':''}"></i>`).join('')}</span>Step ${n} of 5</p>`;
 const camPage=()=>`http://${esc(location.hostname)}:3180/?page=cameras`;
 /* Signing in happens on Autodarts' own page. Coming back, show straight away that we're on it: Autodarts itself needs a few seconds */
 let signing=null,signWin=null,signNote='';
@@ -245,41 +268,63 @@ function cameBack(){if(signing&&!signing.back&&Date.now()-signing.at>1500){signi
 function linking(d){
   scene='wait';
   const added=d.signed_in&&(/board/.test(d.busy)||d.claimable&&!d.claimable.length&&d.can_create);
-  return `${steps(2)}<h1>${d.signed_in?'Linking your board':'Signing you in'}</h1><p class="dim">${d.signed_in?'Nearly there.':'Checking with Autodarts. This takes a few seconds.'}</p>
+  return `${steps(3)}<h1>${d.signed_in?'Linking your board':'Signing you in'}</h1><p class="dim">${d.signed_in?'Nearly there.':'Checking with Autodarts. This takes a few seconds.'}</p>
   <ul class="todo">${line(d.signed_in?`Signed in as ${esc(d.user)}`:'Signing in',d.signed_in?'ok':'on')}${line('Checking your account',!d.signed_in?'':added?'ok':'on')}${line(d.busy&&/Moving/.test(d.busy)?'Moving your board here':'Adding your board',added?'on':'')}</ul>
   <button class="b alt" data-unsign ${d.signed_in?'disabled style="visibility:hidden"':''}>I haven\u2019t finished yet</button>`;
+}
+/* Autodarts isn't on the board when it ships: the owner installs it here, straight from Autodarts */
+function installView(p){
+  if(p.phase==='installing'){scene='wait';return `${steps(2)}<h1>Installing Autodarts</h1><p class="dim">This can take a few minutes. Please leave the power on.</p>`}
+  if(p.phase==='updating'){scene='wait';return `${steps(2)}<h1>Updating your board</h1><p class="dim">This takes about a minute. Please leave the power on.</p>`}
+  if(p.phase==='failed'){scene='lost';return `${steps(2)}<h1>That didn\u2019t finish</h1>${errBox(p.error)}<button class="b" data-install>Try again</button>`}
+  if(p.phase==='ready')return `${steps(2)}<h1>Let\u2019s set up Autodarts</h1><p class="dim">Autodarts does the scoring. It\u2019s made by a separate company and downloads straight from them.</p>
+  <button class="b" data-install>Install now</button><p class="dim small" style="margin:12px 0 0;text-align:center">Autodarts has its own <a href="https://autodarts.com/terms" target="_blank" rel="noopener">terms of use</a>.</p>`;
+  if(!p.phase&&Date.now()-begun>6000){begun=Date.now();post('/api/first').catch(()=>{})}
+  return steps(2)+wait('Getting your board ready',p.phase==='done'?'Almost there.':'Checking for the latest version.');
+}
+/* the number in the middle of the board while Autodarts installs. It only ever counts up */
+let shown=0,begun=0;
+function drawPercent(){
+  const on=view==='home'&&S.setup?.phase==='installing'&&!S.cabled,box=art.querySelector('.kit');let n=art.querySelector('.pct');
+  if(!on){n?.remove();shown=0;return}
+  if(!box)return;
+  if(!n){n=document.createElement('div');n.className='pct';n.setAttribute('role','progressbar');n.setAttribute('aria-label','Installing Autodarts');n.setAttribute('aria-valuemin',0);n.setAttribute('aria-valuemax',100);box.append(n)}
+  const to=Math.min(100,Math.round(S.setup.percent||0));if(!shown||matchMedia('(prefers-reduced-motion:reduce)').matches)shown=Math.max(shown,to);else if(to>shown)shown+=Math.ceil((to-shown)/25);
+  n.setAttribute('aria-valuenow',shown);n.innerHTML=`${shown}<small>%</small>`;
 }
 function homeView(){
   const d=S.darts||{},c=S.cams;
   if(S.mode==='connecting')return wait('Connecting to '+esc(S.target));
   if(S.power?.asleep||S.power?.phase)return sleepView();
-  if(S.internet===false&&S.links.length&&!d.board)return `${steps(1)}${wait('No internet yet','The board is on your network, but it can\u2019t reach the internet. Check that your router is online.')}<button class="b box" data-go="wifi">Change Wi-Fi</button>`;
+  if(link('ethernet')&&!link('wifi')&&!d.board&&!d.signed_in&&!onCable)return cableView();
+  if(S.internet===false&&S.links.length&&!d.board&&!['updating','installing','failed'].includes(S.setup?.phase))return `${steps(1)}${wait('No internet yet','The board is on your network, but it can\u2019t reach the internet. Check that your router is online.')}<button class="b box" data-go="wifi">Change Wi-Fi</button>`;
+  if(S.setup)return installView(S.setup);
   if(!d.running)return wait('Starting up','This can take 2 minutes after the power goes on.');
   if(d.busy&&!d.board&&d.signed_in)return linking(d);
   if(d.busy)return wait(esc(d.busy),'This can take a minute or two.');
   if(!d.signed_in){
     if(!d.login.active&&Date.now()-signAsked>9000){signAsked=Date.now();post('/api/signin').catch(()=>{})}
     if(signing?.back){if(Date.now()-signing.back<25000)return linking(d);keepSign(null);signNote='You\u2019re not signed in yet. Open the page again to finish.'}
-    if(!d.login.url)return steps(2)+wait('Getting your sign in ready')+errBox(d.login.error);
+    if(!d.login.url)return steps(3)+wait('Getting your sign in ready')+errBox(d.login.error);
     scene='wifi';
-    return `${steps(2)}<h1>Sign in to Autodarts</h1>${errBox(signNote)}<p class="dim">This links the board to your free Autodarts account. No account yet? You can make one on the next page.</p>
+    return `${steps(3)}<h1>Sign in to Autodarts</h1>${errBox(signNote)}<p class="dim">This links the board to your free Autodarts account. No account yet? You can make one on the next page.</p>
     <p class="dim">If it asks for a code, use<span class="code">${esc(d.login.code)}</span></p>
     <a class="b" data-sign href="${esc(d.login.url)}" target="_blank" rel="noopener">Sign in or create account</a>
     <p class="dim small" style="margin:12px 0 0">When you\u2019re done, come back to this page. It moves on by itself.</p>`}
   if(!d.board){
     if(!d.claimable||!d.claimable.length&&d.can_create&&!d.error)return linking(d);
     scene='wifi';
-    return `${steps(2)}<h1>Is this a new board?</h1>${errBox(d.error)}
+    return `${steps(3)}<h1>Is this a new board?</h1>${errBox(d.error)}
     ${d.can_create?'<p class="dim">Your account already has a board. If this is a new setup, choose new.</p><button class="b" data-new>Yes, it\u2019s new</button>':d.hint?`<p>${esc(d.hint)}</p>`:''}
     ${d.claimable.length?`<h2 style="margin-top:22px">Or replace one you already have</h2><p class="dim" style="margin-bottom:12px">It stops working on the old computer.</p><ul class="list">${d.claimable.map((x,i)=>`<li><button class="row" data-claim="${i}"><span>${esc(x.name)}</span>${GO}</button></li>`).join('')}</ul>`:''}`}
   if(c&&c.gone&&d.calibrated&&view!=='calibrate'){
     scene='plug';
     return `<h1>${c.gone>1?`${c.gone} cameras`:'A camera'} came unplugged</h1><p class="dim">${c.count} of ${c.count+c.gone} cameras are connected. Push each camera cable firmly into the board. This page moves on by itself.</p>
     <button class="b" data-look>Check again</button>${c.count>2?`<a class="b alt" href="${esc(S.play)}" target="_blank" rel="noopener">Play anyway</a>`:`<a class="b alt" href="${esc(S.help)}" target="_blank" rel="noopener">Get help</a>`}`}
-  if(c&&c.plugged>=3&&c.count<3&&!S.note)return steps(3)+wait('Setting up your cameras','This takes about a minute.');
-  if(!c||c.count<3||!d.calibrated&&c.plugged<N){const p=c?.plugged||0;scene='plug';return `${steps(3)}<h1>${!p?'No cameras found':p<N?`Only ${p} of ${N} cameras found`:'Check your cameras'}</h1><p class="dim">Push each camera cable firmly into the board. This page moves on by itself when they\u2019re found.</p>${S.note?`<p>${esc(S.note)}</p>`:''}<button class="b" data-post="/api/cameras">Check again</button>${p===3?`<a class="b alt" href="${esc(S.help)}" target="_blank" rel="noopener">Get help</a>`:''}`}
-  if(S.note&&!d.calibrated){scene='plug';return `${steps(3)}<h1>Check your cameras</h1>${errBox(S.note)}<button class="b" data-post="/api/cameras">Check again</button><a class="b alt" target="_blank" href="${camPage()}">See the camera pictures</a>`}
-  if(!d.calibrated||view==='calibrate'){scene='aim';return `${view==='calibrate'?'':steps(4)}<h1>Line up the cameras</h1>${errBox(d.error)}<p class="dim">It takes about a minute.</p><ol class="list num end"><li>Take every dart out of the board</li><li>Turn the light ring on</li><li>Stand clear</li></ol><button class="b" data-cal>Calibrate</button>${view==='calibrate'?'<button class="b alt" data-go="home">Cancel</button>':''}`}
+  if(c&&c.plugged>=3&&c.count<3&&!S.note)return steps(4)+wait('Setting up your cameras','This takes about a minute.');
+  if(!c||c.count<3||!d.calibrated&&c.plugged<N){const p=c?.plugged||0;scene='plug';return `${steps(4)}<h1>${!p?'No cameras found':p<N?`Only ${p} of ${N} cameras found`:'Check your cameras'}</h1><p class="dim">Push each camera cable firmly into the board. This page moves on by itself when they\u2019re found.</p>${S.note?`<p>${esc(S.note)}</p>`:''}<button class="b" data-post="/api/cameras">Check again</button>${p===3?`<a class="b alt" href="${esc(S.help)}" target="_blank" rel="noopener">Get help</a>`:''}`}
+  if(S.note&&!d.calibrated){scene='plug';return `${steps(4)}<h1>Check your cameras</h1>${errBox(S.note)}<button class="b" data-post="/api/cameras">Check again</button><a class="b alt" target="_blank" href="${camPage()}">See the camera pictures</a>`}
+  if(!d.calibrated||view==='calibrate'){scene='aim';return `${view==='calibrate'?'':steps(5)}<h1>Line up the cameras</h1>${errBox(d.error)}<p class="dim">It takes about a minute.</p><ol class="list num end"><li>Take every dart out of the board</li><li>Turn the light ring on</li><li>Stand clear</li></ol><button class="b" data-cal>Calibrate</button>${view==='calibrate'?'<button class="b alt" data-go="home">Cancel</button>':''}`}
   const w=S.links.find(x=>x.type==='ethernet')||S.links.find(x=>x.type==='wifi');
   return dock('Ready to play',`<p class="dim">${c.count<N?`${c.count} of ${N}`:c.count} cameras ready${w?`, connected ${w.type==='wifi'?'to '+esc(w.name):'by cable'}`:''}</p>${errBox(d.error)}${S.facts?.power_low?'<p class="err">The power supply is too weak. Use the one that came with your kit.</p>':''}`,
     `<button class="mini" data-go="calibrate">${AIM}Calibrate</button><a class="b" href="${esc(S.play)}" target="_blank" rel="noopener">Play</a><button class="mini" data-power="0">${MOON}Sleep</button>`);
@@ -314,13 +359,14 @@ async function copyText(t){     /* phones only allow the new way on https, and a
   let ok=false;try{ok=document.execCommand('copy')}catch{}a.remove();return ok}
 function settingsView(){
   const f=S.facts||{},c=S.cams,d=S.darts||{},u=f.update||{},j=f.job||{},status=n=>j.name===n?jobNote(j):'',w=S.links.find(x=>x.type==='wifi'),e=S.links.find(x=>x.type==='ethernet');
-  if(view==='set-wifi')return sub('Wi-Fi',`<div class="card"><h2>${e?'Network cable':w?esc(w.name):'Not connected'}</h2><p class="dim">${e?'Connected with a cable, so Wi-Fi isn\u2019t needed.':w?'Connected.':'Choose your home Wi-Fi to connect.'}</p><div class="acts"><button class="b sm" data-wifi>Change Wi-Fi</button></div></div>
+  if(view==='set-wifi')return sub('Wi-Fi',`<div class="card"><h2>${e?'Network cable':w?esc(w.name):'Not connected'}</h2><p class="dim">${e&&w?`Also on ${esc(w.name)}, so you can unplug the cable.`:e?'To use Wi-Fi instead, choose your network, then unplug the cable.':w?'Connected.':'Choose your home Wi-Fi to connect.'}</p><div class="acts"><button class="b sm" data-wifi>${w?'Change':'Choose'} Wi-Fi</button></div></div>
   ${(f.saved||[]).length?`<div class="card"><h2>Saved Wi-Fi</h2><ul class="list end" style="margin-top:10px">${f.saved.map(s=>`<li><div class="row"><span>${esc(s.name.replace(/^Wi-Fi /,''))}</span>${s.active?'<span>In use</span>':`<button class="b alt sm" style="margin:0" data-forget="${esc(s.uuid)}">Forget</button>`}</div></li>`).join('')}</ul></div>`:''}`);
-  if(view==='set-cameras')return sub('Cameras',`<div class="card"><h2>${c?`${c.count} connected`:'Autodarts is starting'}</h2><p class="dim">${c?.gone?`${c.gone} unplugged. Push the cable back in. `:''}${c?.size?.[0]?`Picture size ${c.size[0]} \u00d7 ${c.size[1]}.`:''} ${esc(S.note)}</p><div class="acts"><button class="b sm" data-post="/api/cameras">Check cameras</button><a class="b alt sm" target="_blank" href="${camPage()}">Camera pictures</a></div></div>
+  if(view==='set-cameras')return sub('Cameras',`<div class="card"><h2>${c?`${c.count} connected`:S.setup?'Not ready yet':'Autodarts is starting'}</h2><p class="dim">${c?.gone?`${c.gone} unplugged. Push the cable back in. `:''}${c?.size?.[0]?`Picture size ${c.size[0]} \u00d7 ${c.size[1]}.`:''} ${esc(S.note)}</p><div class="acts"><button class="b sm" data-post="/api/cameras">Check cameras</button><a class="b alt sm" target="_blank" href="${camPage()}">Camera pictures</a></div></div>
   ${c?.count>2&&d.board?'<div class="card"><h2>Calibration</h2><p class="dim">Do this again if the scores are off, or if the board or a camera has moved.</p><div class="acts"><button class="b alt sm" data-go="calibrate">Calibrate again</button></div></div>':''}`);
   if(view==='set-update')return sub('Board update',`${f.can_update?`<div class="card"><h2>Version ${vname(S.version)}</h2>
   ${checking?'<p class="busy dim"><span class="spin"></span>Checking for updates</p>':`<p class="dim">${u.installing?'Updating now.':u.available?`Version ${vname(u.latest)} is ready. ${esc(u.notes)}`:u.error?'':u.age==null?'Not checked for updates yet.':`You\u2019re up to date. Checked ${ago(u.age)}.`} ${esc(u.message)}</p>${u.error&&!u.available?errBox('Couldn\u2019t check for updates. '+u.error):''}${u.installing?'':`<div class="acts">${u.available?'<button class="b sm" data-do="update-install">Update now</button>':'<button class="b alt sm" data-do="update-check">Check now</button>'}</div>`}`}
   ${toggle('auto-board',f.auto_board,'Automatic updates','New versions install by themselves, but never during a game.')}</div>`:''}`);
+  if(view==='set-autodarts'&&S.setup)return sub('Autodarts','<div class="card"><h2>Not installed yet</h2><p class="dim">Finish setting up your board first.</p></div>');
   if(view==='set-autodarts')return sub('Autodarts',`<div class="card"><h2>Version ${esc(f.autodarts||'unknown')}</h2><p class="dim">The software that scores your darts.</p>${status('Autodarts update')||`${f.autodarts_skipped?`<p class="dim">You\u2019re not on ${esc(f.autodarts_skipped)}, because the board went back from it. The next new version installs by itself if automatic updates are on.</p>`:''}<div class="acts"><button class="b alt sm" data-do="autodarts-update" ${j.running?'disabled':''}>Update now</button>${f.autodarts_previous?`<button class="b alt sm" data-do="autodarts-back" ${j.running?'disabled':''}>Go back to ${esc(f.autodarts_previous)}</button>`:''}</div>`}
   ${toggle('auto',f.auto,'Automatic updates','New versions install by themselves, but never during a game.')}</div>
   <div class="card"><h2>Restart Autodarts</h2><p class="dim">Try this if scoring stops. It\u2019s quicker than restarting the whole board.</p><div class="acts"><button class="b alt sm" data-do="autodarts-restart">Restart Autodarts</button></div></div>`);
@@ -336,7 +382,7 @@ function settingsView(){
   if(view==='set-more')return sub('More',`<div class="card"><h2>About this board</h2><dl class="about">${S.links.map(l=>`<dt>IP address${S.links.length>1?l.type==='wifi'?' (Wi-Fi)':' (cable)':''}</dt><dd>${esc(l.ip||'Not known yet')}</dd>`).join('')}<dt>Web address</dt><dd>${esc(S.host)}</dd><dt>Unit</dt><dd>${esc(S.id)}</dd><dt>Version</dt><dd>${vname(S.version)}</dd><dt>Hardware</dt><dd>${esc(f.model)}</dd><dt>Temperature</dt><dd>${f.temp}\u00b0C</dd><dt>Memory used</dt><dd>${f.mem}%</dd><dt>Free space</dt><dd>${f.disk_free} GB</dd><dt>Time zone</dt><dd>${esc(f.tz)}</dd></dl></div>
   <div class="card">${f.can_update?toggle('beta',f.beta,'Beta versions','Get new versions early, before they\u2019re finished. They can have problems.'):''}${toggle('ssh',f.ssh,'Remote login (SSH)','Only turn it on if we ask you to.')}</div>
   <div class="card"><h2>System update</h2><p class="dim">This only runs when you press the button. If everything works, you can leave it alone. A system update can\u2019t be undone, and in rare cases it can stop something from working.</p>${status('System update')||`<div class="acts"><button class="b alt sm" data-do="system-update" ${j.running?'disabled':''}>Update system</button></div>`}</div>
-  <div class="card"><h2>Factory reset</h2><p class="dim">Clears the Wi-Fi, account and calibration. Use this if you sell the kit or give it away.</p><div class="acts"><button class="b red sm" data-do="reset">Factory reset</button></div></div>`);
+  <div class="card"><h2>Factory reset</h2><p class="dim">Clears the Wi-Fi, account, calibration and Autodarts. Use this if you sell the kit or give it away.</p><div class="acts"><button class="b red sm" data-do="reset">Factory reset</button></div></div>`);
   const state=S.power?.asleep?'Asleep':!d.running?'Starting up':c?.gone?'A camera is unplugged':c&&c.count<3?'Cameras need checking':f.power_low?'Power supply is too weak':!d.calibrated?'Needs calibrating':'Working normally';
   const jobs=n=>j.name===n?j.running?'Updating':'Finished':'';
   return `<h1>Settings</h1><div class="card hero"><h2>${esc(d.board_name||'{{product}}')}</h2><p>${state}${d.user?`<br>Signed in as ${esc(d.user)}`:''}</p><img src="${src('kit-on')}" alt=""></div>
@@ -353,7 +399,7 @@ const ASK={
   'autodarts-back':{t:'Go back to the previous Autodarts?',p:'Use this if a new version causes problems. The board needs the internet, and scoring stops for a few minutes. Finish your game first.',y:'Go back'},
   'autodarts-restart':{t:'Restart Autodarts?',p:'Scoring stops for about a minute. Finish your game first.',y:'Restart'},
   'system-update':{t:'Update the system?',p:'This can\u2019t be undone, and in rare cases it can stop something from working. It takes up to 20 minutes. Please don\u2019t unplug the board until it\u2019s done.',y:'Start update',red:true},
-  reset:{t:'Factory reset this board?',p:'This removes the Wi-Fi, Autodarts account and calibration from this board. You\u2019ll need to set it up again.',y:'Factory reset',red:true}};
+  reset:{t:'Factory reset this board?',p:'This removes the Wi-Fi, Autodarts and its account, and the calibration from this board. You\u2019ll need to set it up again.',y:'Factory reset',red:true}};
 
 /* ---------- home screen. Phones only offer a one-tap install to https websites, which a board at home can't be, so we show how instead */
 let addedNow=false;const added=()=>{if(addedNow)return true;try{return !!localStorage.getItem('dc-added')}catch{return true}};
@@ -378,10 +424,11 @@ function howToAdd(){
 const banner=document.getElementById('banner');let updating=0,bannerWas='';
 const later={get(){try{return JSON.parse(localStorage.getItem('dc-later'))||{}}catch{return {}}},set(v){try{localStorage.setItem('dc-later',JSON.stringify({v,at:Date.now()}))}catch{this.get=()=>({v,at:Date.now()})}}};
 function drawBanner(){
-  const u=S?.facts?.update||{},l=later.get(),quiet=!S||S.mode==='hotspot'||S.mode==='connecting'||['next','join','bye'].includes(view);
+  const u=S?.facts?.update||{},l=later.get(),quiet=!S||S.setup||S.mode==='hotspot'||S.mode==='connecting'||['next','join','bye'].includes(view);
   if(updating&&(Date.now()-updating>300000||u.phase==='failed'&&!u.installing&&Date.now()-updating>8000))updating=0;
+  if(S?.setup)updating=S.setup.phase==='updating'?Date.now():0;    /* the setup page says it itself */
   let h='';
-  if(updating||u.installing)h='<div><p class="busy"><span class="spin"></span><span><b>Updating your board.</b> This takes about a minute. Please don\u2019t unplug it.</span></p></div>';
+  if(S?.setup){}else if(updating||u.installing)h='<div><p class="busy"><span class="spin"></span><span><b>Updating your board.</b> This takes about a minute. Please don\u2019t unplug it.</span></p></div>';
   else if(!quiet&&u.available&&!S.darts?.busy&&!(l.v===u.latest&&Date.now()-l.at<86400000))h=`<div><p><b>${u.phase==='failed'?'The update didn\u2019t work.':'An update is ready.'}</b> ${esc(u.phase==='failed'?u.message:u.notes)}</p><div class="acts"><button class="b sm" id="upgo">${u.phase==='failed'?'Try again':'Update now'}</button><button class="b alt sm" id="uplater">Later</button></div></div>`;
   else if(!quiet&&S.mode==='online'&&S.darts?.calibrated&&!S.darts.busy&&!S.cams?.gone&&view==='home'&&canAdd()&&!added())h='<div class="addapp"><img src="/icon-192.png" alt=""><p><b>Add to home screen</b><br>Open it like an app.</p><button class="b sm" id="addgo">Show me</button><button class="x" id="addno" aria-label="No thanks">'+CROSS+'</button></div>';
   if(h!==bannerWas){bannerWas=h;banner.innerHTML=h}
@@ -406,8 +453,13 @@ app.addEventListener('click',async e=>{
   if(d.power){const on=d.power==='1';if(!on&&S.darts?.playing&&!await ask({t:'Go to sleep now?',p:'It looks like someone is playing. The cameras stop scoring.',y:'Sleep'}))return;
     S.power={asleep:!on,phase:on?'waking':'sleeping'};go('home');return send('/api/power',{on})}
   if('wifi' in d){go('wifi');if(!S.networks.length)scan();return}
+  if('cable' in d){onCable=true;try{sessionStorage.setItem('dc-cable',1)}catch{}last='';return render()}
+  if('moved' in d){const w=link('wifi');
+    if(w&&w.ip&&w.ip!==location.hostname){b.disabled=true;if(await isBoard(w.ip,4000)){location.href=`http://${w.ip}/`;return}say('Leave the cable in for now. This device can\u2019t reach the board over Wi-Fi.')}
+    return go('home')}
   if('scan' in d){b.disabled=true;b.textContent='Looking\u2026';return scan()}
   if(d.net){pick=d.net==='other'?null:S.networks[+d.net];return go('join')}
+  if('install' in d){b.disabled=true;if(await send('/api/install')){S.setup={phase:'installing',percent:0};last='';render()}else b.disabled=false;return}
   if('new' in d){b.disabled=true;return send('/api/board',{})}
   if(d.claim){const x=S.darts.claimable[+d.claim];if(await ask({t:`Use \u201c${x.name}\u201d on this board?`,p:'It stops working on the old computer.',y:'Use this one'})){b.disabled=true;send('/api/board',{id:x.id})}return}
   if('add' in d)return howToAdd();
@@ -459,15 +511,16 @@ async function poll(now){
       n.clock=1;fails=0;
       if(S&&n.version!==S.version){try{sessionStorage.setItem('dc-new',n.version)}catch{}return location.reload()}   /* the board was updated: get its new page */
       S=n;
-      if(!joining&&view==='home'&&n.mode==='hotspot'&&n.error&&n.target){pick=n.networks.find(x=>x.ssid===n.target)||null;if(pick){joining={ssid:n.target,pick,hot:true};view='join'}}   /* a fresh page after a wrong password */
+      if(!joining&&view==='home'&&n.mode==='hotspot'&&!n.cabled&&n.error&&n.target){pick=n.networks.find(x=>x.ssid===n.target)||null;if(pick){joining={ssid:n.target,pick,hot:true};view='join'}}   /* a fresh page after a wrong password */
       if(signing&&n.darts?.signed_in){keepSign(null);signNote='';const w=signWin;signWin=null;if(w)setTimeout(()=>{try{w.close()}catch{}},1200)}   /* brings this page back to the front where the phone allows it */
-      if(view==='next'){if(n.mode==='connecting')joining.seen=true;else if(n.error){pick=joining.pick;view='join'}else if(joining.seen&&n.mode==='online')view='home'}
+      if(view==='next'){if(n.mode==='connecting')joining.seen=true;else if(n.error){pick=joining.pick;view='join'}else if(n.mode==='online'&&(joining.seen||Date.now()-joining.at>6000&&link('wifi')?.name===joining.ssid))view=link('ethernet')&&link('wifi')?'unplug':'home'}
       if(view==='bye'&&note==='restart'&&joining===null&&Date.now()-byeAt>40000)view='home';
       welcome();render();drawBanner();
-    }catch{if(view==='next'){joining.gone=joining.seen=true;seek()}fails++;drawBanner();if(!S||!updating&&fails>3&&view==='home'){app.innerHTML=wait('Looking for your board','Check that it\u2019s plugged in and your phone is on the same Wi-Fi.');scene='lost';drawArt();last=''}}
+    }catch{if(view==='next'){joining.gone=joining.seen=true;seek()}fails++;drawBanner();if(fails>1&&!updating&&view!=='next'&&view!=='bye')follow();if(!S||!updating&&fails>3&&view==='home'){app.innerHTML=wait('Looking for your board','Check that it\u2019s plugged in and your phone is on the same Wi-Fi.');scene='lost';drawArt();last=''}}
   }
-  timer=setTimeout(poll,view==='next'?2000:signing||S?.power?.phase||S?.check?.running||S?.darts?.running&&!S.darts.board?1000:3000);
+  timer=setTimeout(poll,view==='next'?2000:signing||S?.power?.phase||S?.setup||S?.check?.running||S?.darts?.running&&!S.darts.board?1000:3000);
 }
+setInterval(()=>{if(S?.setup?.phase==='installing'&&!document.hidden)drawPercent()},60);
 /* first time on the home Wi-Fi: say so */
 function welcome(){try{const w=S.links.find(x=>x.type==='wifi');if(S.mode!=='online'||!w||sessionStorage.getItem('dc-hi'))return;sessionStorage.setItem('dc-hi',1);if(S.darts&&!S.darts.calibrated&&!S.darts.board&&view==='home')say('Connected to '+w.name+'.')}catch{}}
 let byeAt=0;new MutationObserver(()=>{if(view==='bye'&&!byeAt)byeAt=Date.now();if(view!=='bye')byeAt=0}).observe(app,{childList:true});
