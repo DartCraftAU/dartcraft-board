@@ -33,7 +33,7 @@ class Board:
         self.button = button.Button(self.net, self.darts, self.care, lambda: self.internet)
         self.check = check.Check(self.net, self.darts, self.care)
         self.first = first.First(self.net, lambda: self.internet, self.fresh)
-        self.darts.installed = self.first.ready
+        self.darts.installed, self.darts.damaged, self.darts.broken = self.first.ready, self.first.damaged, self.first.broken
         self.button.installing = lambda: self.first.phase in ("updating", "installing")
         self.last_view = 0.0
         self.lock = threading.Lock()
@@ -66,7 +66,7 @@ class Board:
 
     def busy(self):
         """Not a good moment for an automatic update: someone is playing, setting up, or has the page open."""
-        return bool(not self.first.ready() or self.net.mode in ("hotspot", "connecting") or not self.darts.quiet() or self.darts.busy or self.darts.power or self.care.job.running
+        return bool(not self.first.ready() and self.first.phase != "damaged" or self.net.mode in ("hotspot", "connecting") or not self.darts.quiet() or self.darts.busy or self.darts.power or self.care.job.running
                     or (self.last_view and time.monotonic() - self.last_view < 300))
 
     def fresh(self):

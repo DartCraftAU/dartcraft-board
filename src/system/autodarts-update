@@ -45,6 +45,7 @@ go_back() {
     as_user systemctl --user start autodarts.service      # the installer may have stopped it
     echo "Autodarts $1 could not be installed. Check the internet and try again"; return 1
   fi
+  sync
   rm -f "$PENDING" "$PREVIOUS"
   as_user systemctl --user restart autodarts.service
   healthy || { echo "Autodarts $1 is installed but did not start"; return 1; }
@@ -86,13 +87,14 @@ if [ "${1:-}" != "--now" ] && [ -n "$skip" ] && [ "$(newest)" = "$skip" ]; then
   touch "$LOOKED"; echo "Skipping Autodarts $skip, waiting for a newer one"; exit 0
 fi
 as_user "$BIN" update </dev/null || { echo "Could not check right now"; exit 1; }
+sync                                # on the card before it is used, so pulling the plug can't leave empty files
 after=$(version)
 touch "$LOOKED"
 if [ -n "$after" ] && [ "$before" = "$after" ]; then echo "Autodarts $after is up to date"; exit 0; fi
 if [ "${1:-}" != "--now" ] && [ -n "$skip" ] && [ "$after" = "$skip" ]; then    # the list couldn't be read, so it came in after all
   go_back "$before" "$after"; exit
 fi
-if [ -n "$before" ]; then echo "$before" >"$PENDING"; echo "$before" >"$PREVIOUS"; fi
+if [ -n "$before" ]; then echo "$before" >"$PENDING"; echo "$before" >"$PREVIOUS"; sync; fi
 if [ "${1:-}" != "--now" ]; then     # someone may have started playing during the download: the new version can wait
   while ! free; do
     flock -u 9; sleep "${DC_WAIT:-300}"; lock || exit 0

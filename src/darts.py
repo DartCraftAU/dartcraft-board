@@ -71,6 +71,7 @@ class Darts:
         self.failed_before_first = False    # calibration failed on a board that never had one
         self.service = lambda verb: False   # set by board.py: starts and stops Autodarts itself
         self.installed = lambda: True       # set by board.py: a new board has no Autodarts until its owner installs it
+        self.damaged, self.broken, self.restarts = (lambda: False), (lambda: None), 0      # set by board.py too: is it damaged, and it won't start any more
         self.asleep, self.power = os.path.exists(ASLEEP), ""        # power: "sleeping" or "waking" while that is going on
         self.was_down, self.back_at = False, -1e9
         self.answered, self.answered_at = False, time.monotonic()   # the last answers, for the light in the button
@@ -256,6 +257,7 @@ class Darts:
                 return
             api("POST", "/api/setup/finish", timeout=20)
             nap(2)
+            os.sync()
             self.list_boards(fresh=True)
         finally:
             self.busy = ""
@@ -409,6 +411,7 @@ class Darts:
                     break
                 nap(2)
             if done:
+                os.sync()               # the plug may be pulled any moment now
                 write_json(CAMFILE, {**read_json(CAMFILE), "recalibrate": False})
             else:
                 self.failed_before_first = first
@@ -437,10 +440,15 @@ class Darts:
                     self.down_since = self.down_since or now
                     if now - self.down_since > 300:
                         log("Autodarts has not answered for 5 minutes, restarting it")
+                        self.restarts += 1
+                        if self.restarts > 2:           # a quarter of an hour: this won't come right by itself
+                            self.restarts = 0
+                            self.broken()
+                            continue
                         self.restart()
                         self.down_since = now
                     continue
-                self.down_since = None
+                self.down_since, self.restarts = None, 0
                 if self.busy:
                     continue
                 if s["signed_in"]:

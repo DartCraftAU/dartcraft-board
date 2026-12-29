@@ -274,13 +274,15 @@ function linking(d){
 }
 /* Autodarts isn't on the board when it ships: the owner installs it here, straight from Autodarts */
 function installView(p){
-  if(p.phase==='installing'){scene='wait';return `${steps(2)}<h1>Installing Autodarts</h1><p class="dim">This can take a few minutes. Please leave the power on.</p>`}
-  if(p.phase==='updating'){scene='wait';return `${steps(2)}<h1>Updating your board</h1><p class="dim">This takes about a minute. Please leave the power on.</p>`}
-  if(p.phase==='failed'){scene='lost';return `${steps(2)}<h1>That didn\u2019t finish</h1>${errBox(p.error)}<button class="b" data-install>Try again</button>`}
-  if(p.phase==='ready')return `${steps(2)}<h1>Let\u2019s set up Autodarts</h1><p class="dim">Autodarts does the scoring. It\u2019s made by a separate company and downloads straight from them.</p>
+  const st=p.repair?'':steps(2);
+  if(p.phase==='damaged'){scene='lost';return `<h1>Autodarts needs installing again</h1><p class="dim">Part of it is damaged. This can happen when the power goes off at the wrong moment. Your account and calibration are usually kept.</p><button class="b" data-install>Install again</button>`}
+  if(p.phase==='installing'){scene='wait';return `${st}<h1>Installing Autodarts</h1><p class="dim">This can take a few minutes. Please leave the power on.</p>`}
+  if(p.phase==='updating'){scene='wait';return `${st}<h1>Updating your board</h1><p class="dim">This takes about a minute. Please leave the power on.</p>`}
+  if(p.phase==='failed'){scene='lost';return `${st}<h1>That didn\u2019t finish</h1>${errBox(p.error)}<button class="b" data-install>Try again</button>`}
+  if(p.phase==='ready')return `${st}<h1>Let\u2019s set up Autodarts</h1><p class="dim">Autodarts does the scoring. It\u2019s made by a separate company and downloads straight from them.</p>
   <button class="b" data-install>Install now</button><p class="dim small" style="margin:12px 0 0;text-align:center">Autodarts has its own <a href="https://autodarts.com/terms" target="_blank" rel="noopener">terms of use</a>.</p>`;
   if(!p.phase&&Date.now()-begun>6000){begun=Date.now();post('/api/first').catch(()=>{})}
-  return steps(2)+wait('Getting your board ready',p.phase==='done'?'Almost there.':'Checking for the latest version.');
+  return st+wait('Getting your board ready',p.phase==='done'?'Almost there.':'Checking for the latest version.');
 }
 /* the number in the middle of the board while Autodarts installs. It only ever counts up */
 let shown=0,begun=0;
@@ -295,6 +297,7 @@ function drawPercent(){
 function homeView(){
   const d=S.darts||{},c=S.cams;
   if(S.mode==='connecting')return wait('Connecting to '+esc(S.target));
+  if(S.setup?.repair)return installView(S.setup);
   if(S.power?.asleep||S.power?.phase)return sleepView();
   if(link('ethernet')&&!link('wifi')&&!d.board&&!d.signed_in&&!onCable)return cableView();
   if(S.internet===false&&S.links.length&&!d.board&&!['updating','installing','failed'].includes(S.setup?.phase))return `${steps(1)}${wait('No internet yet','The board is on your network, but it can\u2019t reach the internet. Check that your router is online.')}<button class="b box" data-go="wifi">Change Wi-Fi</button>`;
@@ -366,7 +369,7 @@ function settingsView(){
   if(view==='set-update')return sub('Board update',`${f.can_update?`<div class="card"><h2>Version ${vname(S.version)}</h2>
   ${checking?'<p class="busy dim"><span class="spin"></span>Checking for updates</p>':`<p class="dim">${u.installing?'Updating now.':u.available?`Version ${vname(u.latest)} is ready. ${esc(u.notes)}`:u.error?'':u.age==null?'Not checked for updates yet.':`You\u2019re up to date. Checked ${ago(u.age)}.`} ${esc(u.message)}</p>${u.error&&!u.available?errBox('Couldn\u2019t check for updates. '+u.error):''}${u.installing?'':`<div class="acts">${u.available?'<button class="b sm" data-do="update-install">Update now</button>':'<button class="b alt sm" data-do="update-check">Check now</button>'}</div>`}`}
   ${toggle('auto-board',f.auto_board,'Automatic updates','New versions install by themselves, but never during a game.')}</div>`:''}`);
-  if(view==='set-autodarts'&&S.setup)return sub('Autodarts','<div class="card"><h2>Not installed yet</h2><p class="dim">Finish setting up your board first.</p></div>');
+  if(view==='set-autodarts'&&S.setup)return sub('Autodarts',`<div class="card"><h2>${S.setup.repair?'Needs installing again':'Not installed yet'}</h2><p class="dim">${S.setup.repair?'Close Settings and follow the main page.':'Finish setting up your board first.'}</p></div>`);
   if(view==='set-autodarts')return sub('Autodarts',`<div class="card"><h2>Version ${esc(f.autodarts||'unknown')}</h2><p class="dim">The software that scores your darts.</p>${status('Autodarts update')||`${f.autodarts_skipped?`<p class="dim">You\u2019re not on ${esc(f.autodarts_skipped)}, because the board went back from it. The next new version installs by itself if automatic updates are on.</p>`:''}<div class="acts"><button class="b alt sm" data-do="autodarts-update" ${j.running?'disabled':''}>Update now</button>${f.autodarts_previous?`<button class="b alt sm" data-do="autodarts-back" ${j.running?'disabled':''}>Go back to ${esc(f.autodarts_previous)}</button>`:''}</div>`}
   ${toggle('auto',f.auto,'Automatic updates','New versions install by themselves, but never during a game.')}</div>
   <div class="card"><h2>Restart Autodarts</h2><p class="dim">Try this if scoring stops. It\u2019s quicker than restarting the whole board.</p><div class="acts"><button class="b alt sm" data-do="autodarts-restart">Restart Autodarts</button></div></div>`);
@@ -459,7 +462,7 @@ app.addEventListener('click',async e=>{
     return go('home')}
   if('scan' in d){b.disabled=true;b.textContent='Looking\u2026';return scan()}
   if(d.net){pick=d.net==='other'?null:S.networks[+d.net];return go('join')}
-  if('install' in d){b.disabled=true;if(await send('/api/install')){S.setup={phase:'installing',percent:0};last='';render()}else b.disabled=false;return}
+  if('install' in d){b.disabled=true;if(await send('/api/install')){S.setup={...S.setup,phase:'installing',percent:0};last='';render()}else b.disabled=false;return}
   if('new' in d){b.disabled=true;return send('/api/board',{})}
   if(d.claim){const x=S.darts.claimable[+d.claim];if(await ask({t:`Use \u201c${x.name}\u201d on this board?`,p:'It stops working on the old computer.',y:'Use this one'})){b.disabled=true;send('/api/board',{id:x.id})}return}
   if('add' in d)return howToAdd();

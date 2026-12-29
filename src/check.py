@@ -213,6 +213,8 @@ class Check:
     def cameras(self):
         d = self.darts
         slept, was_on = d.asleep, d.running()
+        if d.damaged():
+            return [item("Autodarts", False, "Damaged", "Open this board\u2019s main page and tap Install again.")]
         if not d.installed():
             return [item("Autodarts", None, "Not installed yet", "")]
         if was_on is None and not slept:

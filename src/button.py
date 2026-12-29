@@ -202,7 +202,7 @@ class Button:
         if mode == "offline":       # just switched on: the router gets a minute
             return "busy" if time.monotonic() - (self.net.offline_since or 0) < 60 * SPEED else "problem"
         if not d.installed():       # still being set up
-            return "busy" if self.installing() else "setup"
+            return "busy" if self.installing() else "problem" if d.damaged() else "setup"
         if not d.answered:
             return "busy" if time.monotonic() - d.answered_at < STARTING else "problem"
         if self.internet() is False:

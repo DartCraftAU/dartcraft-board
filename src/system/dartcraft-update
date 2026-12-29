@@ -51,6 +51,8 @@ def save(**new):
     os.makedirs(STATE, exist_ok=True)
     with open(path + ".new", "w") as f:
         json.dump(s, f)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(path + ".new", path)
     return s
 
@@ -116,6 +118,7 @@ def point_at(folder):
         os.remove(tmp)
     os.symlink(folder, tmp)
     os.replace(tmp, CURRENT)        # one step: there is always a working version
+    os.sync()
 
 
 def activate(folder):

@@ -38,6 +38,7 @@ class First:
         self.phase, self.percent, self.error, self.again = "", 0.0, "", False
         self.go = threading.Event()
         self.lock = threading.Lock()
+        self.repair = False             # it was here before, but is damaged
         if self.installed() and not os.path.exists(PRESSED):
             self.phase = "done"
 
@@ -51,12 +52,19 @@ class First:
         h = self.home()
         return h is None or os.access(h + "/.local/share/autodarts/autodarts", os.X_OK)
 
+    def works(self):
+        """A file that is there can still be empty: that is what a power cut leaves when it wasn't on the card yet."""
+        return self.installed() and (self.home() is None or bool(care.autodarts_version()))
+
+    def damaged(self):
+        return self.repair and not self.ready()
+
     def ready(self):
         """Autodarts is there, so everything else may count on it."""
         return self.phase == "done"
 
     def view(self):
-        return None if self.ready() else {"phase": self.phase, "percent": round(self.percent), "error": self.error}
+        return None if self.ready() else {"phase": self.phase, "percent": round(self.percent), "error": self.error, "repair": self.repair}
 
     def set(self, phase, error=""):
         self.phase, self.error = phase, error
@@ -72,9 +80,10 @@ class First:
         with self.lock:
             if self.phase == "installing":
                 return True
-            if self.phase not in ("ready", "failed"):
+            if self.phase not in ("ready", "failed", "damaged"):
                 return False
             open(PRESSED, "w").close()
+            os.sync()
             self.percent = 0.0
             self.set("installing")
         threading.Thread(target=self.work, daemon=True).start()
@@ -83,7 +92,7 @@ class First:
     # ---- in the background
     def loop(self):
         if self.ready():
-            return
+            return self.look_after()
         if os.path.exists(PRESSED):         # switched off halfway: carry on by itself
             self.set("installing")
             for _ in range(60):
@@ -99,6 +108,56 @@ class First:
         except Exception as e:              # never a reason to stop the setup
             log("first update:", repr(e))
         self.set("ready")
+
+    def look_after(self):
+        """At every start: is Autodarts whole? Only the owner's button installs it again; the rest is put right by itself."""
+        for _ in range(4):                  # the first seconds after the power comes on are slow
+            nap(10)
+            if self.answers():
+                return
+            if self.works():
+                return self.mend_service() and self.user("restart", "autodarts.service")
+        self.broken()
+
+    def broken(self):
+        """Autodarts can't start any more. Called from here, and when restarting it a few times didn't help."""
+        if not self.ready():
+            return
+        log("autodarts is damaged")
+        self.again = self.repair = True
+        self.set("damaged")
+        threading.Thread(target=self.maybe_fine, daemon=True).start()
+
+    def maybe_fine(self):
+        while self.phase == "damaged":
+            nap(10)
+            if self.phase == "damaged" and self.answers():
+                log("autodarts answers after all")
+                self.repair = self.again = False
+                self.set("done")
+
+    @staticmethod
+    def user(*a):
+        return run(*care.as_user("systemctl", "--user", *a), timeout=90)
+
+    def mend_service(self):
+        """The file that starts Autodarts. Empty, it counts as "masked" and nothing can start it. True when it was put right."""
+        u = care.account()
+        if not u:
+            return False
+        unit = u.pw_dir + "/.config/systemd/user/autodarts.service"
+        empty = os.path.isfile(unit) and not read(unit).strip("\0 \n")
+        if empty:
+            log("the autodarts service file is empty, making it again")
+            os.remove(unit)
+            self.user("daemon-reload")
+        if not empty and self.user("is-enabled", "-q", "autodarts.service")[0] == 0:
+            return False
+        run(*care.as_user(u.pw_dir + "/.local/bin/autodarts", "service", "install"), timeout=90)
+        self.user("daemon-reload")
+        self.user("enable", "autodarts.service")
+        os.sync()
+        return True
 
     def own_update(self):
         if os.path.exists(care.NO_AUTO):
@@ -126,15 +185,18 @@ class First:
         except Exception as e:
             log("autodarts install:", repr(e))
             why = TRY_LATER
+        os.sync()               # everything on the card before anyone is told it is finished, so the plug may go any time after
         remove(PRESSED)
+        os.sync()
         if why:
             self.again = True
             log("autodarts install failed:", why)
             return self.set("failed", why)
-        self.percent = 100
+        self.again, self.percent = False, 100
         self.fresh()
         log("autodarts installed")
         nap(3)                              # long enough to see it arrive
+        self.repair = False
         self.set("done")
 
     def up_to(self, top, per_second):
@@ -150,24 +212,24 @@ class First:
     def try_install(self):
         """Returns what to tell the owner, or nothing when Autodarts runs."""
         self.percent = max(self.percent, 1)
-        if not self.installed() or self.again:
+        if self.again or not self.works():
             if not self.internet():
                 return NO_INTERNET
             if not self.download():
                 return TRY_LATER if self.internet() else NO_INTERNET
+            os.sync()
+            if not self.works():
+                return TRY_LATER
         self.percent = max(self.percent, 85)
         u = care.account()
-        user = lambda *a: run(*care.as_user("systemctl", "--user", *a), timeout=90)
         run("loginctl", "enable-linger", u.pw_name)
         for _ in range(20):
             if os.path.exists(f"/run/user/{u.pw_uid}/bus"):
                 break
             nap(1)
-        if user("is-enabled", "-q", "autodarts.service")[0]:
-            run(*care.as_user(u.pw_dir + "/.local/bin/autodarts", "service", "install"), timeout=90)
-            user("daemon-reload")
-        user("enable", "autodarts.service")
-        code, _, err = user("restart", "autodarts.service")
+        self.mend_service()
+        self.user("enable", "autodarts.service")
+        code, _, err = self.user("restart", "autodarts.service")
         if code:
             log("autodarts service:", err)
         for _ in range(90):

@@ -232,6 +232,7 @@ class Network:
 
     def joined(self, ssid):
         log("joined", ssid)
+        os.sync()                   # the plug may be pulled any moment now
         self.mode, self.was_online, self.offline_since = "online", True, None
         return True
 
