@@ -230,7 +230,7 @@ async function seek(){          /* is the board on the home Wi-Fi yet? */
 setInterval(()=>{if(view==='next'&&S&&!document.hidden){if(joining.gone)seek();render()}},1500);
 
 /* ---------- set up over a network cable, for when the hotspot doesn't work out */
-let onCable=false;try{onCable=!!sessionStorage.getItem('dc-cable')}catch{}
+let onCable=false;try{if(location.hash==='#cable'){sessionStorage.setItem('dc-cable',1);history.replaceState(null,'','/')}onCable=!!sessionStorage.getItem('dc-cable')}catch{}
 const link=t=>S.links.find(x=>x.type===t);
 function cableView(){
   scene='wifi';
@@ -240,16 +240,27 @@ function cableView(){
 function unplugView(){
   const w=link('wifi');if(!w||!link('ethernet')){view='home';return homeView()}
   return `<h1>Connected to ${esc(w.name)}</h1><p class="dim">You can unplug the network cable now.</p>
-  <p class="dim">To open this page later, go to <b>${esc(S.host.replace(/-\d+(?=\.local$)/,''))}</b>${w.ip?`. If that doesn\u2019t load, use <b>${esc(w.ip)}</b>`:''}.</p><button class="b" data-moved>Carry on</button>`;
+  <p class="dim">To open this page later, go to <b>${esc(S.host.replace(/-\d+(?=\.local$)/,''))}</b>${w.ip?`. If that doesn\u2019t load, use <b>${esc(w.ip)}</b>, but that number can change`:''}.</p><button class="b" data-moved>Carry on</button>`;
 }
 const isBoard=async(h,ms)=>{try{return(await get(`http://${h}/api/hello`,ms)).dartcraft===S.id}catch{return false}};
-/* the cable this page came in over was pulled out: carry on at the board's other address */
+/* The board's name stays the same. Its number can change any day, and then a saved shortcut to the number is dead. So the name always
+   comes first, and the number is only for a phone or computer that can't open the name, or after a long wait */
+const isNumber=h=>/^\d+(\.\d+){3}$/.test(h);
+let naming=0;
+async function toName(){
+  if(!S||!isNumber(location.hostname)||location.hostname==='192.168.4.1'||popup||navigator.standalone||matchMedia('(display-mode: standalone)').matches)return;
+  if(naming&&Date.now()-naming<20000||view!=='home'||signing||lostAt||document.querySelector('dialog[open]')||document.activeElement?.tagName==='INPUT')return;
+  naming=Date.now();const h=S.host;
+  if(await isBoard(h,3000)&&view==='home'&&!signing&&!document.querySelector('dialog[open]'))location.replace(`http://${h}/${onCable?'#cable':''}`);
+}
+/* the board went away, or the cable this page came in over was pulled out: carry on where it answers */
 let moving=false;
 async function follow(){
   if(moving)return;moving=true;
   alive=S?await isBoard(location.hostname,2500):await get('/api/hello',2500).then(h=>!!h.dartcraft).catch(()=>false);
   if(alive||!S||!lostAt){moving=false;return}
-  for(const h of [...S.links.map(l=>l.ip),S.host,'192.168.4.1'])     /* the last one: on its own Wi-Fi again, after a reset */
+  const numbers=Date.now()-lostAt>(link('ethernet')&&link('wifi')?12000:45000)?S.links.map(l=>l.ip):[];    /* right after a start the number answers before the name does */
+  for(const h of [S.host,...numbers,'192.168.4.1'])     /* the last one: on its own Wi-Fi again, after a reset */
     if(h&&h!==location.hostname&&await isBoard(h,2500)){location.href=`http://${h}/`;return}
   moving=false;
 }
@@ -447,7 +458,8 @@ app.addEventListener('click',async e=>{
   if('wifi' in d){go('wifi');if(!S.networks.length)scan();return}
   if('cable' in d){onCable=true;try{sessionStorage.setItem('dc-cable',1)}catch{}last='';return render()}
   if('moved' in d){const w=link('wifi');
-    if(w&&w.ip&&w.ip!==location.hostname){b.disabled=true;if(await isBoard(w.ip,4000)){location.href=`http://${w.ip}/`;return}say('Leave the cable in for now. This device can\u2019t reach the board over Wi-Fi.')}
+    if(w&&w.ip&&w.ip!==location.hostname){b.disabled=true;
+      if(await isBoard(w.ip,4000)){if(location.hostname===S.host)return go('home');location.href=`http://${await isBoard(S.host,4000)?S.host:w.ip}/`;return}say('Leave the cable in for now. This device can\u2019t reach the board over Wi-Fi.')}
     return go('home')}
   if('scan' in d){b.disabled=true;b.textContent='Looking\u2026';return scan()}
   if(d.net){pick=d.net==='other'?null:S.networks[+d.net];return go('join')}
@@ -523,7 +535,7 @@ async function poll(now){
       if(signing&&n.darts?.signed_in){keepSign(null);signNote='';const w=signWin;signWin=null;if(w)setTimeout(()=>{try{w.close()}catch{}},1200)}   /* brings this page back to the front where the phone allows it */
       if(view==='next'){if(n.mode==='connecting')joining.seen=true;else if(n.error){pick=joining.pick;view='join'}else if(n.mode==='online'&&(joining.seen||Date.now()-joining.at>6000&&link('wifi')?.name===joining.ssid))view=link('ethernet')&&link('wifi')?'unplug':'home'}
       if(view==='bye'&&note!=='off'&&byeAt&&(byeGone||Date.now()-byeAt>90000)){view='home';joining=null;onCable=false}      /* it went away and is back */
-      welcome();render();drawBanner();
+      welcome();render();drawBanner();toName();
     }catch(e){if(!answered){
       if(view==='next'){joining.gone=joining.seen=true;seek()}
       if(view==='bye')byeGone=true;
