@@ -23,6 +23,18 @@ printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=24M\n' | put /etc/systemd/jou
 # If the whole board ever freezes, the chip restarts it
 printf '[Manager]\nRuntimeWatchdogSec=14\n' | put /etc/systemd/system.conf.d/dartcraft.conf
 
+# Not needed for darts. Masked, so a system update can't switch them on again: a second copy of the log, a helper for
+# automatic updates that never run here, and on a BTT Pi its start script for 3D printers
+for u in rsyslog.service syslog.socket unattended-upgrades.service $([ ! -f /boot/scripts/btt_init.sh ] || echo rc-local.service); do
+  systemctl disable --now "$u" >/dev/null 2>&1 || true
+  systemctl mask "$u" >/dev/null 2>&1 || true
+done
+systemctl reset-failed rc-local.service 2>/dev/null || true
+# The cameras' microphones are never switched on: nothing here listens
+echo 'ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ATTR{bInterfaceClass}=="01", ATTR{authorized}="0"' |
+  put /etc/udev/rules.d/90-dartcraft-no-microphones.rules
+udevadm control --reload 2>/dev/null || true
+
 # The parts the board needs to start are never changed by a system update
 system/system-update hold || echo "could not lock the start-up files"
 

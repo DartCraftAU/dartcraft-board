@@ -154,7 +154,7 @@ const wait=(h,p='')=>{scene='wait';return `<h1>${h}</h1>${p?`<p class="dim">${p}
 const errBox=e=>e?`<p class="err" role="alert">${esc(e)}</p>`:'';
 const ico=(d,s=24,w=1.7)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${d}</svg>`;
 const SLIDERS=ico('<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>'),CROSS=ico('<path d="M5 5l14 14M19 5L5 19"/>'),GO=`<span class="go">${ico('<path d="M9 5l7 7-7 7"/>',18,2)}</span>`,YES=`<span class="yes">${ico('<path d="M5 12.5l4.5 4.5L19 7.5"/>',20,2.4)}</span>`;
-const AIM=ico('<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.4"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/>'),MOON=ico('<path d="M20 14.2A8.3 8.3 0 0 1 9.8 4 8.3 8.3 0 1 0 20 14.2z"/>');
+const AIM=ico('<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.4"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/>'),CHECK=ico('<rect x="4.5" y="4" width="15" height="17" rx="2.5"/><path d="M9 4V2.8h6V4M8.5 13l2.5 2.5 4.5-5"/>');
 let docked=false;const dock=(h,p,bar)=>{docked=true;return `<div class="top"><h1>${h}</h1>${p}</div><div class="bar">${bar}</div>`};
 /* asleep: only the cameras are off. The light ring stays lit for as long as the power is on, so the picture shows it lit too */
 function sleepView(){
@@ -329,7 +329,7 @@ function homeView(){
   if(!d.calibrated||view==='calibrate'){scene='aim';return `${view==='calibrate'?'':steps(5)}<h1>Line up the cameras</h1>${errBox(d.error)}<p class="dim">It takes about a minute.</p><ol class="list num end"><li>Take every dart out of the board</li><li>Check that the light ring is on</li><li>Stand clear</li></ol><button class="b" data-cal>Calibrate</button>${view==='calibrate'?'<button class="b alt" data-go="home">Cancel</button>':''}`}
   const w=S.links.find(x=>x.type==='ethernet')||S.links.find(x=>x.type==='wifi');
   return dock('Ready to play',`<p class="dim">${c.count<N?`${c.count} of ${N}`:c.count} cameras ready${w?`, connected ${w.type==='wifi'?'to '+esc(w.name):'by cable'}`:''}</p>${errBox(d.error)}${S.facts?.power_low?'<p class="err">The power supply is too weak. Use the one that came with your kit.</p>':''}`,
-    `<button class="mini" data-go="calibrate">${AIM}Calibrate</button><a class="b" href="${esc(S.play)}" target="_blank" rel="noopener">Play</a><button class="mini" data-power="0">${MOON}Sleep</button>`);
+    `<button class="mini" data-go="calibrate">${AIM}Calibrate</button><a class="b" href="${esc(S.play)}" target="_blank" rel="noopener">Play</a><button class="mini" data-go="set-check">${CHECK}Check</button>`);
 }
 
 /* ---------- settings */
@@ -373,9 +373,7 @@ function settingsView(){
   ${toggle('auto',f.auto,'Automatic updates','New versions install by themselves, but never during a game.')}</div>
   <div class="card"><h2>Restart Autodarts</h2><p class="dim">Try this if scoring stops. It\u2019s quicker than restarting the whole board.</p><div class="acts"><button class="b alt sm" data-do="autodarts-restart">Restart Autodarts</button></div></div>`);
   if(view==='set-power')return sub('Power',`<div class="card"><h2>Turn off</h2><p class="dim" style="margin:0">Switch it off at the wall, any time except during an update. Switch it back on and give it 2 minutes to start.</p></div>
-  <div class="card"><h2>Sleep</h2><p class="dim">${S.power?.asleep?'Your board is asleep.':'Turns off the cameras. The light ring stays on. Tap Wake up before you play again.'}</p><div class="acts"><button class="b sm" data-power="${S.power?.asleep?1:0}">${S.power?.asleep?'Wake up':'Sleep now'}</button></div>
-</div>
-  <div class="card"><h2>Auto sleep</h2><p class="dim">${f.auto_sleep?'Sleeps after this long without a dart.':'Stays awake until you put it to sleep.'}</p>${choice('nap',f.auto_sleep,[[0,'Off'],[15,'15 min'],[30,'30 min'],[60,'1 hour'],[120,'2 hours'],[240,'4 hours']],'Auto sleep')}</div>
+  <div class="card"><h2>Auto sleep</h2><p class="dim">${f.auto_sleep?'The cameras turn off after this long without a dart. Tap Wake up on this page to play again. The light ring stays on.':'The cameras stay ready for as long as the board is switched on.'}</p>${choice('nap',f.auto_sleep,[[0,'Off'],[15,'15 min'],[30,'30 min'],[60,'1 hour'],[120,'2 hours'],[240,'4 hours']],'Auto sleep')}</div>
   <div class="card"><h2>Restart</h2><p class="dim">Fixes most problems. It takes about a minute.</p><div class="acts"><button class="b alt sm" data-do="restart">Restart</button></div></div>`);
   if(view==='set-check')return checkView();
   if(view==='set-help')return sub('Help',`${canAdd()?'<div class="card"><h2>Add to home screen</h2><p class="dim">Open this page like an app, without typing the address.</p><div class="acts"><button class="b alt sm" data-add>Show me how</button></div></div>':''}<div class="card"><h2>Something not working?</h2><p class="dim">Check your board to find out what\u2019s wrong, or try a restart.</p><div class="acts"><button class="b sm" data-go="set-check">Check my board</button><button class="b alt sm" data-do="restart">Restart</button></div></div>
@@ -445,8 +443,7 @@ menu.onclick=()=>go(inSettings()?'home':'settings');
 app.addEventListener('click',async e=>{
   const b=e.target.closest('button');if(!b||b.type==='submit'&&b.form)return;const d=b.dataset;
   if(d.go)return go(d.go);
-  if(d.power){const on=d.power==='1';if(!on&&S.darts?.playing&&!await ask({t:'Go to sleep now?',p:'It looks like someone is playing. The cameras stop scoring.',y:'Sleep'}))return;
-    S.power={asleep:!on,phase:on?'waking':'sleeping'};go('home');return send('/api/power',{on})}
+  if(d.power){S.power={asleep:false,phase:'waking'};go('home');return send('/api/power',{on:true})}
   if('wifi' in d){go('wifi');if(!S.networks.length)scan();return}
   if('cable' in d){onCable=true;try{sessionStorage.setItem('dc-cable',1)}catch{}last='';return render()}
   if('moved' in d){const w=link('wifi');
