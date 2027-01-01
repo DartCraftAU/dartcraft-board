@@ -84,3 +84,12 @@ def unit_id():
             return mac[-4:].upper()
     serial = re.sub(r"[^0-9a-fA-F]", "", read("/proc/device-tree/serial-number"))
     return serial[-4:].upper() or "0000"
+
+
+PARTS = re.compile(r"(?i)\bbig[ _-]?tree[ _-]?tech\b|\bbigtree\w*|\bbtt\b([ _-]?(pi|cb1)\b)?|\bcb1\b|\bbtt_\w+|\ballwinner\b|\bsun\d+i\b|\w*sunxi\w*|\bh61[68]\b"
+                   r"|\barmbian[\w-]*|\braspberry ?pi\b( \d\w*)?|\braspi[\w-]*|\brpi[\w-]*|\bbcm\d+\b|\bac[23]00\b")
+
+
+def hide(text):
+    """What a customer can read never says which board is inside."""
+    return PARTS.sub("board", text)

@@ -2,7 +2,7 @@
 import fcntl, glob, os, pwd, re, shutil, struct, subprocess, threading, time
 
 import darts
-from common import CFG, HERE, PRODUCT, STATE, log, nap, read, read_json, run, write_json
+from common import CFG, HERE, PRODUCT, STATE, hide, log, nap, read, read_json, run, write_json
 
 INSTALLER = "https://autodarts.sh"
 UPDATER = os.path.join(HERE, "system", "dartcraft-update")
@@ -81,8 +81,8 @@ class Job:
         return True
 
     def view(self):
-        return {"name": self.name, "running": self.running, "step": self.step, "last": self.lines[-1] if self.lines else "",
-                "result": self.result, "restart": self.restart}
+        return {"name": self.name, "running": self.running, "step": self.step, "last": hide(self.lines[-1]) if self.lines else "",
+                "result": hide(self.result), "restart": self.restart}
 
     def _go(self, steps, summary):
         ok = True
@@ -117,7 +117,7 @@ class Care:
     def facts(self):
         if time.monotonic() - self._slow_at > 20 or not self._slow:
             mem = {k: int(v.split()[0]) for k, v in (l.split(":", 1) for l in read("/proc/meminfo").splitlines() if ":" in l)}
-            disk = shutil.disk_usage("/")
+            disk = shutil.disk_usage("/data" if os.path.ismount("/data") else "/")     # a card with a spare copy keeps its free space there
             if not self.version or time.monotonic() - self.version_at > 300:    # slow to ask on a small board
                 self.version, self.version_at = autodarts_version() or self.version, time.monotonic()
             self._slow = {
@@ -127,8 +127,8 @@ class Care:
                 "temp": self.temperature(),
                 "mem": round(100 * (1 - mem.get("MemAvailable", 0) / max(1, mem.get("MemTotal", 1)))),
                 "disk_free": round(disk.free / 1e9, 1),
+                "disk_total": round(disk.total / 1e9),
                 "power_low": self.power_low(),
-                "model": read("/proc/device-tree/model").strip("\0 \n"),
                 "tz": os.path.realpath("/etc/localtime").partition("zoneinfo/")[2],
                 "saved": self.net.saved(),
             }
@@ -187,7 +187,7 @@ class Care:
         """One text file a customer can send for help. No passwords and no account keys."""
         uid = str(account().pw_uid) if account() else "0"
         parts = [("Board", f"{PRODUCT}  {CFG['hostname']}  software {read(HERE + '/VERSION').strip()}  Autodarts {self.version}\n"
-                           f"{read('/proc/device-tree/model').strip(chr(0))}\n{run('uptime')[1]}"),
+                           f"{run('uptime')[1]}"),
                  ("Network", run("nmcli", "-f", "DEVICE,TYPE,STATE", "device")[1]),
                  ("USB", run("lsusb")[1]),
                  ("DartCraft", run("journalctl", "-u", "dartcraft-board", "-n", "300", "--no-pager", "-o", "short")[1]),
@@ -196,7 +196,7 @@ class Care:
                  ("Warnings", run("journalctl", "-b", "-p", "warning", "-n", "150", "--no-pager")[1])]
         text = "\n".join(f"===== {t} =====\n{b.strip()}\n" for t, b in parts)
         text = re.sub(r"(?i)\b(psk|password|api[_-]?key|token|secret)(\"?\s*[:=]\s*\"?)[^\s\",]+", r"\1\2***", text)
-        return re.sub(r"\b[A-Za-z0-9_\-]{12,}\.[A-Za-z0-9_\-]{12,}\.[A-Za-z0-9_\-]{12,}\b", "***", text)
+        return hide(re.sub(r"\b[A-Za-z0-9_\-]{12,}\.[A-Za-z0-9_\-]{12,}\.[A-Za-z0-9_\-]{12,}\b", "***", text))
 
     # ---- clock: these boards have no battery, and a wrong clock breaks the Autodarts sign-in
     def phone_clock(self, epoch_ms, tz):

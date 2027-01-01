@@ -262,7 +262,7 @@ class Check:
                             "Go to the start page and finish the setup there."))
         out.append(self.heat())
         out.append(self.power_cuts())
-        out.append(item("Memory card space", f["disk_free"] >= 1, f"{f['disk_free']} GB free", "The card is nearly full. Send us these results so we can help."))
+        out.append(item("Memory card space", f["disk_free"] >= 1, f"{f['disk_free']:.{0 if f['disk_free'] >= 10 else 1}f} GB free of {f['disk_total']} GB", "The card is nearly full. Send us these results so we can help."))
         if f["mem"] > 90:
             out.append(item("Memory", False, f"{f['mem']}% used", "Restart the board."))
         if f["power_low"]:
@@ -310,7 +310,7 @@ class Check:
     def text(self):
         f = self.care._slow
         lines = [f"{PRODUCT}, unit {self.unit}", f"Checked {time.strftime('%Y-%m-%d %H:%M', time.localtime(self.at))}",
-                 f"Software {read(os.path.join(HERE, 'VERSION')).strip()}, Autodarts {f.get('autodarts') or 'unknown'}", f"{f.get('model') or ''}", ""]
+                 f"Software {read(os.path.join(HERE, 'VERSION')).strip()}, Autodarts {f.get('autodarts') or 'unknown'}", ""]
         mark = {True: "Good", False: "NEEDS ATTENTION", None: "Not measured"}
         lines += [f"{i['name']}: {i['value']} - {mark[i['ok']]}" for i in self.items]
         mb, up = self.card()[1], float(read("/proc/uptime", "0").split()[0]) / 3600

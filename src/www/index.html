@@ -202,7 +202,7 @@ function joinView(){
   ${open?'<p class="dim">This Wi-Fi has no password.</p>':`${known?'<p class="dim">The board remembers this one. Leave it empty to use the saved password.</p>':'<p class="dim">The password is often printed on the back of your router.</p>'}<label for="p">Wi-Fi password</label>
   <input id="p" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" ${pick&&!known?'required':''} ${pick?'data-focus':''}>
   <label class="check"><input id="show" type="checkbox">Hide password</label>`}
-  ${popup&&S.mode==='hotspot'?'<p class="dim small">This window may close after you connect. If it does, wait 30 seconds, then open <b>${esc(S.host)}</b> in your browser to carry on.</p>':''}<button class="b">Connect</button></form><button class="b alt" data-go="wifi">Back</button>`;
+  ${popup&&S.mode==='hotspot'?'<p class="dim small">This window may close after you connect. If it does, wait 30 seconds, then open <b>http://${esc(S.host)}</b> in your browser to carry on.</p>':''}<button class="b">Connect</button></form><button class="b alt" data-go="wifi">Back</button>`;
 }
 /* The board leaves its hotspot to join the home Wi-Fi, and the phone goes back to it by itself. This page stays put, looks for the
    board on the home Wi-Fi and moves on when it answers. The small window phones open for a hotspot closes with it, so there we say what to do. */
@@ -218,7 +218,7 @@ function nextView(){
   ${late?`<p class="dim">Still looking for your board. A few things to check:</p>
   <ol class="list num"><li><div>Your phone is on <b>${w}</b><span>, not mobile data or another Wi-Fi</span></div></li><li><div>The board is plugged in <span>and close enough to your router</span></div></li></ol>
   <button class="b" data-seek>Check again</button><p class="dim small" style="margin:10px 0 0;text-align:center">You can also open <a href="http://${esc(S.host)}/">http://${esc(S.host)}</a>.</p>`:
-  `<p class="dim">${joining.ok?'Opening the next step.':popup&&joining.hot?'This window may close by itself. If it does, wait 30 seconds, then open <b>${esc(S.host)}</b> in your browser to carry on.':'This takes up to a minute. Keep this page open and it moves on by itself.'}</p>
+  `<p class="dim">${joining.ok?'Opening the next step.':popup&&joining.hot?'This window may close by itself. If it does, wait 30 seconds, then open <b>http://${esc(S.host)}</b> in your browser to carry on.':'This takes up to a minute. Keep this page open and it moves on by itself.'}</p>
   <ul class="todo">${line('Setting up Wi-Fi',sent||joining.ok?'ok':'on')}${line(`Connecting to ${w}`,joining.ok?'ok':sent?'on':'')}${line('Next step',joining.ok?'on':'')}</ul>`}`;
 }
 async function seek(){          /* is the board on the home Wi-Fi yet? */
@@ -240,7 +240,7 @@ function cableView(){
 function unplugView(){
   const w=link('wifi');if(!w||!link('ethernet')){view='home';return homeView()}
   return `<h1>Connected to ${esc(w.name)}</h1><p class="dim">You can unplug the network cable now.</p>
-  <p class="dim">To open this page later, go to <b>${esc(S.host.replace(/-\d+(?=\.local$)/,''))}</b>${w.ip?`. If that doesn\u2019t load, use <b>${esc(w.ip)}</b>, but that number can change`:''}.</p><button class="b" data-moved>Carry on</button>`;
+  <p class="dim">To open this page later, go to <b>http://${esc(S.host.replace(/-\d+(?=\.local$)/,''))}</b>${w.ip?`. If that doesn\u2019t load, use <b>${esc(w.ip)}</b>, but that number can change`:''}.</p><button class="b" data-moved>Carry on</button>`;
 }
 const isBoard=async(h,ms)=>{try{return(await get(`http://${h}/api/hello`,ms)).dartcraft===S.id}catch{return false}};
 /* The board's name stays the same. Its number can change any day, and then a saved shortcut to the number is dead. So the name always
@@ -389,7 +389,7 @@ function settingsView(){
   if(view==='set-check')return checkView();
   if(view==='set-help')return sub('Help',`${canAdd()?'<div class="card"><h2>Add to home screen</h2><p class="dim">Open this page like an app, without typing the address.</p><div class="acts"><button class="b alt sm" data-add>Show me how</button></div></div>':''}<div class="card"><h2>Something not working?</h2><p class="dim">Check your board to find out what\u2019s wrong, or try a restart.</p><div class="acts"><button class="b sm" data-go="set-check">Check my board</button><button class="b alt sm" data-do="restart">Restart</button></div></div>
   <div class="card"><h2>Still stuck?</h2><p class="dim">Download the report and send it to us. It has no passwords in it.</p><div class="acts"><a class="b sm" target="_blank" rel="noopener" href="${esc(S.help)}">Get help</a><a class="b alt sm" href="/report">Download report</a></div></div>`);
-  if(view==='set-more')return sub('More',`<div class="card"><h2>About this board</h2><dl class="about">${S.links.map(l=>`<dt>IP address${S.links.length>1?l.type==='wifi'?' (Wi-Fi)':' (cable)':''}</dt><dd>${esc(l.ip||'Not known yet')}</dd>`).join('')}<dt>Web address</dt><dd>${esc(S.host)}</dd><dt>Unit</dt><dd>${esc(S.id)}</dd><dt>Version</dt><dd>${vname(S.version)}</dd><dt>Hardware</dt><dd>${esc(f.model)}</dd><dt>Temperature</dt><dd>${f.temp}\u00b0C</dd><dt>Memory used</dt><dd>${f.mem}%</dd><dt>Free space</dt><dd>${f.disk_free} GB</dd><dt>Time zone</dt><dd>${esc(f.tz)}</dd></dl></div>
+  if(view==='set-more')return sub('More',`<div class="card"><h2>About this board</h2><dl class="about">${S.links.map(l=>`<dt>IP address${S.links.length>1?l.type==='wifi'?' (Wi-Fi)':' (cable)':''}</dt><dd>${esc(l.ip||'Not known yet')}</dd>`).join('')}<dt>Web address</dt><dd><a href="http://${esc(S.host)}">http://${esc(S.host)}</a></dd><dt>Unit</dt><dd>${esc(S.id)}</dd><dt>Version</dt><dd>${vname(S.version)}</dd><dt>Temperature</dt><dd>${f.temp}\u00b0C</dd><dt>Memory used</dt><dd>${f.mem}%</dd><dt>Memory card</dt><dd>${f.disk_free<10?f.disk_free:Math.round(f.disk_free)} GB free of ${f.disk_total} GB</dd><dt>Time zone</dt><dd>${esc(f.tz)}</dd></dl></div>
   <div class="card">${f.can_update?toggle('beta',f.beta,'Beta versions','Get new versions early, before they\u2019re finished. They can have problems.'):''}${toggle('ssh',f.ssh,'Remote login (SSH)','Only turn it on if we ask you to.')}</div>
   <div class="card"><h2>System update</h2><p class="dim">This only runs when you press the button. If everything works, you can leave it alone. A system update can\u2019t be undone, and in rare cases it can stop something from working.</p>${status('System update')||`<div class="acts"><button class="b alt sm" data-do="system-update" ${j.running?'disabled':''}>Update system</button></div>`}</div>
   <div class="card"><h2>Factory reset</h2><p class="dim">Clears the Wi-Fi, account, calibration and Autodarts. Use this if you sell the kit or give it away.</p><div class="acts"><button class="b red sm" data-do="reset">Factory reset</button></div></div>`);
