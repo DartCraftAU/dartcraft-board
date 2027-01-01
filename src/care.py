@@ -1,7 +1,7 @@
 """Looking after the board: updates, clock, logs, restart, factory reset, status light."""
 import fcntl, glob, os, pwd, re, shutil, struct, subprocess, threading, time
 
-import button, darts
+import darts
 from common import CFG, HERE, PRODUCT, STATE, log, nap, read, read_json, run, write_json
 
 INSTALLER = "https://autodarts.sh"
@@ -262,11 +262,6 @@ class Care:
             if type(minutes) is not int or minutes and minutes not in darts.SLEEP_CHOICES:
                 return False, "Unknown time."
             darts.set_auto_sleep(minutes)
-            return True, ""
-        if what == "button-light":
-            if body.get("level") not in button.LEVELS:
-                return False, "Unknown brightness."
-            write_json(button.LEVELFILE, {"level": body["level"]})
             return True, ""
         if what == "update-check":
             run(UPDATER, "check", timeout=90)       # the page shows what it found, or why it couldn't

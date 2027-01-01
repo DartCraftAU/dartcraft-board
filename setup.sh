@@ -32,6 +32,9 @@ step() { printf '\n== %s\n' "$*"; }
 APT=(apt-get -y -q -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
 
 step "1 of 6  Updating the system (the slowest part)"
+# A board that was set up before keeps its start-up files read only. Open them for this, install.sh closes them again
+for b in /boot/firmware /boot; do mountpoint -q "$b" && { mount -o remount,rw "$b" || problem "the start-up files can't be changed"; break; }; done
+[ ! -f /etc/initramfs-tools/update-initramfs.conf ] || sed -i 's/^update_initramfs=no/update_initramfs=yes/' /etc/initramfs-tools/update-initramfs.conf
 timedatectl set-timezone "$TIMEZONE" || true
 "${APT[@]}" update || problem "could not get the package list"
 # BTT boards only: keep BTT's own kernel and boot loader. A system update could swap them for ones that don't
@@ -48,7 +51,7 @@ fi
 
 step "2 of 6  Switching off what a dartboard doesn't need"
 for u in bluetooth hciuart ModemManager triggerhappy cups cups-browsed rpcbind rpcbind.socket nfs-client.target bluealsa openvpn vnstat \
-         man-db.timer apt-daily.timer apt-daily-upgrade.timer e2scrub_all.timer NetworkManager-wait-online; do
+         unattended-upgrades man-db.timer apt-daily.timer apt-daily-upgrade.timer e2scrub_all.timer NetworkManager-wait-online; do
   systemctl disable --now "$u" >/dev/null 2>&1 && echo "  off: $u"
 done
 [ -d /etc/cloud ] && touch /etc/cloud/cloud-init.disabled     # its job was done on the first start

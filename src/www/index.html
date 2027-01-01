@@ -44,12 +44,6 @@ button{font-family:inherit}
 .steps span{display:flex;gap:5px}.steps i{width:7px;height:7px;border-radius:4px;background:#c3c8cd}.steps i.ok{background:var(--ink)}.steps i.on{width:22px;background:var(--ink)}
 /* lists: networks, checks, settings */
 .list{list-style:none;margin:0 0 10px;padding:0;border-bottom:1px solid var(--line)}.list>li{border-top:1px solid var(--line)}
-.infohead{display:flex;align-items:center;justify-content:space-between}.infohead h2{margin:0}.info{background:none;border:0;width:44px;height:44px;margin:-10px -10px -8px 0;padding:10px;color:var(--dim);cursor:pointer}.info svg{width:24px;height:24px;display:block}.info+p,.infohead+p{margin-top:4px}
-/* the button itself, doing what its light does. The timing is the same as in button.py */
-.lights{list-style:none;margin:16px 0 20px;padding:0}.lights li{display:flex;align-items:center;gap:16px;padding:10px 0;border-top:1px solid var(--line)}.lights small{display:block;color:var(--dim);font-size:15px}
-.led{flex:none;position:relative;width:46px;height:46px;border-radius:50%;background:#1b1e22}.led:before,.led:after{content:"";position:absolute;inset:8px;border-radius:50%;border:3px solid #3a4047}.led:after{border-color:#4aa3ff;box-shadow:0 0 9px 1px #2f8dff,inset 0 0 6px #2f8dff}
-.led.setup:after{animation:blink 2s step-end infinite}.led.problem:after{animation:blink .4s step-end infinite}.led.busy:after{animation:twice 2s step-end infinite}.led.asleep:after{animation:pulse 5s ease-in-out infinite}
-@keyframes blink{50%{opacity:0}}@keyframes twice{10%{opacity:0}20%{opacity:1}30%,100%{opacity:0}}@keyframes pulse{0%,100%{opacity:.08}50%{opacity:1}}
 .levels{display:flex;gap:8px;margin-top:12px}.levels.three{display:grid;grid-template-columns:repeat(3,1fr)}.levels button{flex:1;min-height:48px;border:0;border-radius:14px;background:var(--bg);color:inherit;font:500 16px Instrument,system-ui,sans-serif;cursor:pointer}.levels [aria-pressed=true]{background:var(--ink);color:#fff}.list.end{border-bottom:0;margin-bottom:14px}
 .row{font:inherit;width:100%;min-height:60px;padding:10px 0;display:flex;align-items:center;gap:12px;text-align:left;background:none;border:0;color:inherit;text-decoration:none;cursor:pointer}
 div.row{cursor:default;min-height:48px;padding:8px 0}.row:disabled{color:#6a727a;cursor:default}
@@ -162,12 +156,12 @@ const ico=(d,s=24,w=1.7)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" f
 const SLIDERS=ico('<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>'),CROSS=ico('<path d="M5 5l14 14M19 5L5 19"/>'),GO=`<span class="go">${ico('<path d="M9 5l7 7-7 7"/>',18,2)}</span>`,YES=`<span class="yes">${ico('<path d="M5 12.5l4.5 4.5L19 7.5"/>',20,2.4)}</span>`;
 const AIM=ico('<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.4"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/>'),MOON=ico('<path d="M20 14.2A8.3 8.3 0 0 1 9.8 4 8.3 8.3 0 1 0 20 14.2z"/>');
 let docked=false;const dock=(h,p,bar)=>{docked=true;return `<div class="top"><h1>${h}</h1>${p}</div><div class="bar">${bar}</div>`};
-/* asleep: cameras off. The scenes "lost" and "wait" show the light ring off, "wait" with the light going round */
+/* asleep: only the cameras are off. The light ring stays lit for as long as the power is on, so the picture shows it lit too */
 function sleepView(){
   const p=S.power,e=errBox(S.darts?.error);
-  if(p.phase==='sleeping'){scene='lost';return dock('Going to sleep',`<p class="dim">Turning off the cameras${p.button?' and the light ring':''}.</p>`,'<div class="off">One moment</div>')}
+  if(p.phase==='sleeping'){scene='ready';return dock('Going to sleep','<p class="dim">Turning off the cameras.</p>','<div class="off">One moment</div>')}
   if(p.phase==='waking'){scene='wait';return dock('Waking up','<p class="dim">This won\u2019t take long.</p>','<div class="off">Starting the cameras</div>')}
-  scene='lost';return dock('Asleep',`<p class="dim">The cameras${p.button?' and the light ring':''} are off.</p>${e}`,'<button class="b" data-power="1">Wake up</button>');
+  scene='ready';return dock('Asleep',`<p class="dim">The cameras are off, so darts don\u2019t score. The light ring stays on.</p>${e}`,'<button class="b" data-power="1">Wake up</button>');
 }
 const inSettings=()=>view.startsWith('set');
 function setMenu(open){const l=open?'Close settings':'Settings';if(menu.getAttribute('aria-label')!==l){menu.setAttribute('aria-label',l);menu.title=l;menu.innerHTML=open?CROSS:SLIDERS}}
@@ -332,7 +326,7 @@ function homeView(){
   if(c&&c.plugged>=3&&c.count<3&&!S.note)return steps(4)+wait('Setting up your cameras','This takes about a minute.');
   if(!c||c.count<3||!d.calibrated&&c.plugged<N){const p=c?.plugged||0;scene='plug';return `${steps(4)}<h1>${!p?'No cameras found':p<N?`Only ${p} of ${N} cameras found`:'Check your cameras'}</h1><p class="dim">Push each camera cable firmly into the board. This page moves on by itself when they\u2019re found.</p>${S.note?`<p>${esc(S.note)}</p>`:''}<button class="b" data-post="/api/cameras">Check again</button>${p===3?`<a class="b alt" href="${esc(S.help)}" target="_blank" rel="noopener">Get help</a>`:''}`}
   if(S.note&&!d.calibrated){scene='plug';return `${steps(4)}<h1>Check your cameras</h1>${errBox(S.note)}<button class="b" data-post="/api/cameras">Check again</button><a class="b alt" target="_blank" href="${camPage()}">See the camera pictures</a>`}
-  if(!d.calibrated||view==='calibrate'){scene='aim';return `${view==='calibrate'?'':steps(5)}<h1>Line up the cameras</h1>${errBox(d.error)}<p class="dim">It takes about a minute.</p><ol class="list num end"><li>Take every dart out of the board</li><li>Turn the light ring on</li><li>Stand clear</li></ol><button class="b" data-cal>Calibrate</button>${view==='calibrate'?'<button class="b alt" data-go="home">Cancel</button>':''}`}
+  if(!d.calibrated||view==='calibrate'){scene='aim';return `${view==='calibrate'?'':steps(5)}<h1>Line up the cameras</h1>${errBox(d.error)}<p class="dim">It takes about a minute.</p><ol class="list num end"><li>Take every dart out of the board</li><li>Check that the light ring is on</li><li>Stand clear</li></ol><button class="b" data-cal>Calibrate</button>${view==='calibrate'?'<button class="b alt" data-go="home">Cancel</button>':''}`}
   const w=S.links.find(x=>x.type==='ethernet')||S.links.find(x=>x.type==='wifi');
   return dock('Ready to play',`<p class="dim">${c.count<N?`${c.count} of ${N}`:c.count} cameras ready${w?`, connected ${w.type==='wifi'?'to '+esc(w.name):'by cable'}`:''}</p>${errBox(d.error)}${S.facts?.power_low?'<p class="err">The power supply is too weak. Use the one that came with your kit.</p>':''}`,
     `<button class="mini" data-go="calibrate">${AIM}Calibrate</button><a class="b" href="${esc(S.play)}" target="_blank" rel="noopener">Play</a><button class="mini" data-power="0">${MOON}Sleep</button>`);
@@ -378,12 +372,11 @@ function settingsView(){
   if(view==='set-autodarts')return sub('Autodarts',`<div class="card"><h2>Version ${esc(f.autodarts||'unknown')}</h2><p class="dim">The software that scores your darts.</p>${status('Autodarts update')||`${f.autodarts_skipped?`<p class="dim">You\u2019re not on ${esc(f.autodarts_skipped)}, because the board went back from it. The next new version installs by itself if automatic updates are on.</p>`:''}<div class="acts"><button class="b alt sm" data-do="autodarts-update" ${j.running?'disabled':''}>Update now</button>${f.autodarts_previous?`<button class="b alt sm" data-do="autodarts-back" ${j.running?'disabled':''}>Go back to ${esc(f.autodarts_previous)}</button>`:''}</div>`}
   ${toggle('auto',f.auto,'Automatic updates','New versions install by themselves, but never during a game.')}</div>
   <div class="card"><h2>Restart Autodarts</h2><p class="dim">Try this if scoring stops. It\u2019s quicker than restarting the whole board.</p><div class="acts"><button class="b alt sm" data-do="autodarts-restart">Restart Autodarts</button></div></div>`);
-  if(view==='set-power')return sub('Power',`<div class="card"><h2>Sleep</h2><p class="dim">${S.power?.asleep?'Your board is asleep.':S.power?.button?'Turns off the cameras and the light ring. Wake it here, with the sleep button on the integrated processing unit, or by starting a game in Autodarts.':'Turns off the cameras. It wakes up when you tap Wake up, or start a game in Autodarts.'}</p><div class="acts"><button class="b sm" data-power="${S.power?.asleep?1:0}">${S.power?.asleep?'Wake up':'Sleep now'}</button></div>
+  if(view==='set-power')return sub('Power',`<div class="card"><h2>Turn off</h2><p class="dim" style="margin:0">Switch it off at the wall, any time except during an update. Switch it back on and give it 2 minutes to start.</p></div>
+  <div class="card"><h2>Sleep</h2><p class="dim">${S.power?.asleep?'Your board is asleep.':'Turns off the cameras. The light ring stays on. Tap Wake up before you play again.'}</p><div class="acts"><button class="b sm" data-power="${S.power?.asleep?1:0}">${S.power?.asleep?'Wake up':'Sleep now'}</button></div>
 </div>
   <div class="card"><h2>Auto sleep</h2><p class="dim">${f.auto_sleep?'Sleeps after this long without a dart.':'Stays awake until you put it to sleep.'}</p>${choice('nap',f.auto_sleep,[[0,'Off'],[15,'15 min'],[30,'30 min'],[60,'1 hour'],[120,'2 hours'],[240,'4 hours']],'Auto sleep')}</div>
-  ${S.power?.button?`<div class="card"><div class="infohead"><h2>Sleep button</h2><button class="info" data-lights aria-label="What the light means" title="What the light means">${INFO}</button></div><p class="dim">Press it to sleep, and again to wake up.</p><h2>Light brightness</h2>${choice('level',S.power.light,[['off','Off'],['low','Low'],['medium','Medium'],['full','Full']],'Light brightness')}</div>`:''}
-  <div class="card"><h2>Restart</h2><p class="dim">Fixes most problems. It takes about a minute.</p><div class="acts"><button class="b alt sm" data-do="restart">Restart</button></div></div>
-  <div class="card"><h2>Turn off completely</h2><p class="dim" style="margin:0">Put it to sleep, then switch it off at the wall. Switch the wall back on to start it again.</p></div>`);
+  <div class="card"><h2>Restart</h2><p class="dim">Fixes most problems. It takes about a minute.</p><div class="acts"><button class="b alt sm" data-do="restart">Restart</button></div></div>`);
   if(view==='set-check')return checkView();
   if(view==='set-help')return sub('Help',`${canAdd()?'<div class="card"><h2>Add to home screen</h2><p class="dim">Open this page like an app, without typing the address.</p><div class="acts"><button class="b alt sm" data-add>Show me how</button></div></div>':''}<div class="card"><h2>Something not working?</h2><p class="dim">Check your board to find out what\u2019s wrong, or try a restart.</p><div class="acts"><button class="b sm" data-go="set-check">Check my board</button><button class="b alt sm" data-do="restart">Restart</button></div></div>
   <div class="card"><h2>Still stuck?</h2><p class="dim">Download the report and send it to us. It has no passwords in it.</p><div class="acts"><a class="b sm" target="_blank" rel="noopener" href="${esc(S.help)}">Get help</a><a class="b alt sm" href="/report">Download report</a></div></div>`);
@@ -414,12 +407,6 @@ let addedNow=false;const added=()=>{if(addedNow)return true;try{return !!localSt
 const UA=navigator.userAgent,apple=/iPhone|iPad|iPod/.test(UA)||/Macintosh/.test(UA)&&navigator.maxTouchPoints>1,droid=/Android/.test(UA);
 const canAdd=()=>(apple||droid)&&!popup&&!navigator.standalone&&!matchMedia('(display-mode: standalone)').matches&&location.hostname===S?.host;
 const SHARE=ico('<path d="M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2"/>',22),DOTS=ico('<path d="M12 5h.01M12 12h.01M12 19h.01"/>',22,3),BARS=ico('<path d="M4 7h16M4 12h16M4 17h16"/>',22);
-const INFO='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v5.5M12 7.5v.01"/></svg>';
-function showLights(){
-  const box=document.getElementById('ask');
-  box.innerHTML=`<form method="dialog"><h2 id="askt">What the light means</h2><ul class="lights">${[['ready','Ready to play','Steady'],['setup','Setup isn\u2019t finished','Slow blink'],['problem','Something is wrong','Fast blink'],['busy','Busy, wait a moment','Two short flashes'],['asleep','Asleep','Slow pulse']].map(([k,t,p])=>`<li><i class="led ${k}"></i><span><b>${t}</b><small>${p}</small></span></li>`).join('')}</ul><button class="b" value="yes" autofocus>Close</button></form>`;
-  box.showModal();
-}
 function howToAdd(){
   const st=apple?[`Tap <b>Share</b> ${SHARE}<span>. Can\u2019t see it? Tap the \u2022\u2022\u2022 button first</span>`,'Scroll down and tap <b>Add to Home Screen</b>','Tap <b>Add</b>']:
     /SamsungBrowser/.test(UA)?[`Tap the menu ${BARS} at the bottom`,'Tap <b>Add page to</b>, then <b>Home screen</b>','Tap <b>Add</b>']:
@@ -473,7 +460,6 @@ app.addEventListener('click',async e=>{
   if('new' in d){b.disabled=true;return send('/api/board',{})}
   if(d.claim){const x=S.darts.claimable[+d.claim];if(await ask({t:`Use \u201c${x.name}\u201d on this board?`,p:'It stops working on the old computer.',y:'Use this one'})){b.disabled=true;send('/api/board',{id:x.id})}return}
   if('add' in d)return howToAdd();
-  if('lights' in d)return showLights();
   if('check' in d){if(await during('[data-check]','Starting',()=>send('/api/check')))poll(true);return}
   if('copy' in d){say(await copyText(S.check.text+'\n\nEmail: '+S.support)?'Copied. Paste it into a message to us.':'Couldn\u2019t copy. Download the report in Help instead.');return}
   if('unsign' in d){keepSign(null);signNote='';last='';render();return}
@@ -483,7 +469,6 @@ app.addEventListener('click',async e=>{
   if(d.post){if(await during(`[data-post="${d.post}"]`,'Checking',()=>send(d.post))&&d.post==='/api/cameras')go('home');return}
   if(d.forget){if(await ask({t:'Forget this Wi-Fi?',p:'The board won\u2019t join it by itself any more.',y:'Forget'}))during(`[data-forget="${d.forget}"]`,'Forgetting',()=>send('/api/do',{what:'forget',uuid:d.forget}));return}
   if(d.nap){S.facts.auto_sleep=+d.nap;last='';render();return send('/api/do',{what:'auto-sleep',minutes:+d.nap})}
-  if(d.level){S.power.light=d.level;last='';render();return send('/api/do',{what:'button-light',level:d.level})}
   if(d.do){if(ASK[d.do]&&!await ask(ASK[d.do]))return;
     if(d.do==='update-install')return startUpdate();
     if(d.do==='update-check')return checkUpdate();

@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Makes the memory card ready for a board that is switched off at the wall, at any moment. Run by install.sh, safe to repeat.
+
+  - Files go through the file system's safety log, contents too, so after a power cut each one is whole: the old one or the new one.
+    The system BTT supplies comes with the opposite setting, where a file can end up empty or with rubbish in it.
+  - What was written is on the card within about 5 seconds.
+  - The part with the start-up files is read only, and nothing rebuilds them, so a power cut can't touch them.
+  - Should the card ever have faults, the board repairs them by itself at the next start, instead of waiting for an answer on a screen.
+The first one starts to work at the next start of the board.
+"""
+import os, re, subprocess, sys
+
+ROOT = os.environ.get("DC_ROOTDIR", "")       # tests only
+BOOTS = ("/boot/firmware", "/boot")
+wrong = []
+
+
+def run(*cmd):
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode:
+        wrong.append(f"{' '.join(cmd)}: {(p.stderr or p.stdout).strip()[-200:]}")
+    return p.returncode == 0
+
+
+def replace(path, text):
+    """Whole or not at all, and on the card before it takes the old one's place."""
+    old = os.stat(path)
+    with open(path + ".new", "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(path + ".new", old.st_mode & 0o777)
+    os.replace(path + ".new", path)
+    os.sync()
+
+
+def options(words, keep_out, add):
+    words = [w for w in words.split(",") if w and not re.fullmatch(keep_out, w)]
+    return ",".join(words + [a for a in add if a not in words])
+
+
+def fstab(text):
+    out = []
+    for line in text.splitlines():
+        part = line.split()
+        if len(part) >= 4 and not line.lstrip().startswith("#"):
+            new = part[3]
+            if part[1] == "/" and part[2] == "ext4":
+                # never "data=" here: the system refuses to start the normal way when it differs from the card's own setting
+                new = options(new, r"commit=\d+|data=\w+|relatime|strictatime|nobarrier|barrier=0", ["noatime", "commit=5"])
+            elif part[1] in BOOTS and part[2] == "vfat":
+                new = options(new, r"rw|sync|flush", ["ro", "nofail"])
+            if new != part[3]:
+                line = " ".join([*part[:3], new, *part[4:]])
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
+def start_words(path, text):
+    """Repair without asking: a word the system looks for when it starts."""
+    word = "fsck.repair=yes"
+    if word in text:
+        return text
+    if path.endswith("cmdline.txt"):
+        return text.rstrip("\n") + f" {word}\n"
+    if re.search(r"(?m)^extraargs=", text):
+        return re.sub(r"(?m)^(extraargs=.*?)[ \t]*$", rf"\1 {word}", text, count=1)
+    return text.rstrip("\n") + f"\nextraargs={word}\n"
+
+
+def mounted(path):
+    p = subprocess.run(["findmnt", "-no", "SOURCE,FSTYPE", "--mountpoint", path], capture_output=True, text=True).stdout.split()
+    return p if len(p) == 2 else None
+
+
+def main():
+    table = ROOT + "/etc/fstab"
+    now = open(table).read()
+    if fstab(now) != now:
+        replace(table, fstab(now))
+    conf = ROOT + "/etc/initramfs-tools/update-initramfs.conf"
+    if os.path.exists(conf):
+        text = open(conf).read()
+        new = re.sub(r"(?m)^\s*update_initramfs=.*$", "update_initramfs=no", text)
+        if new != text:
+            replace(conf, new)
+    if ROOT:
+        return
+    root = mounted("/")
+    if root and root[1] == "ext4":
+        run("tune2fs", "-o", "journal_data", "-e", "remount-ro", root[0])
+        run("mount", "-o", "remount,noatime,commit=5", "/")
+    boot = next((b for b in BOOTS if (mounted(b) or ["", ""])[1] == "vfat"), None)
+    if boot:
+        for name in ("armbianEnv.txt", "cmdline.txt"):
+            path = f"{boot}/{name}"
+            if os.path.exists(path):
+                text = open(path).read()
+                new = start_words(path, text)
+                if new != text and run("mount", "-o", "remount,rw", boot):
+                    replace(path, new)
+        run("mount", "-o", "remount,ro", boot)
+
+
+if __name__ == "__main__":
+    main()
+    for w in wrong:
+        print("memory card:", w)
+    sys.exit(1 if wrong else 0)

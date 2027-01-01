@@ -2,7 +2,7 @@
 # Puts this version's system pieces in place. Run by setup.sh and by every update. Safe to repeat.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
-chmod 755 board.py install.sh system/three-times system/autodarts-update system/firstboot system/dartcraft-update system/dartcraft-image system/system-update
+chmod 755 board.py install.sh system/three-times system/autodarts-update system/firstboot system/dartcraft-update system/dartcraft-image system/system-update system/card-safe
 # put <file>: writes what comes in to that file, whole or not at all. It is on the card before it takes the old one's place, so
 # pulling the plug can't leave an empty file: with an empty service file the board would never start again
 put() {
@@ -25,6 +25,9 @@ printf '[Manager]\nRuntimeWatchdogSec=14\n' | put /etc/systemd/system.conf.d/dar
 
 # The parts the board needs to start are never changed by a system update
 system/system-update hold || echo "could not lock the start-up files"
+
+# Ready for being switched off at the wall, at any moment
+system/card-safe || echo "the memory card could not be fully protected"
 
 python3 -m compileall -q . || true
 systemctl daemon-reload || true

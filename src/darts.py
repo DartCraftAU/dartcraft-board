@@ -11,6 +11,7 @@ ASLEEP = os.path.join(os.environ.get("DC_RUN", "/run"), "dartcraft-asleep")     
 NO_AUTO_SLEEP = os.path.join(STATE, "no-auto-sleep")    # there when the owner switched auto sleep off
 SLEEP_AFTER = os.path.join(STATE, "auto-sleep.json")    # the time the owner chose
 SLEEP_CHOICES = (15, 30, 60, 120, 240)                  # minutes without anything happening on the board
+SLEEP_START = 0             # what every board starts with: 0 is off, or one of the choices. The light ring stays lit, so a sleeping board looks ready
 QUIET = 1800 * SPEED        # updates wait until nothing has happened on the board for this long
 
 
@@ -42,7 +43,7 @@ def auto_sleep():
     if os.path.exists(NO_AUTO_SLEEP):
         return 0
     minutes = read_json(SLEEP_AFTER).get("minutes")
-    return minutes if minutes in SLEEP_CHOICES else 60
+    return minutes if minutes in SLEEP_CHOICES else SLEEP_START
 
 
 def set_auto_sleep(minutes):

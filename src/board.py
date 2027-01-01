@@ -8,7 +8,7 @@ import json, os, re, socket, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-import button, care, check, darts, first, network
+import care, check, darts, first, network
 from common import CFG, HERE, PRODUCT, STATE, SUPPORT, log, nap, read, unit_id
 
 PATIENCE = 4            # seconds a page waits for news before it gets what was known last
@@ -31,11 +31,9 @@ class Board:
         self.darts.service = care.autodarts_service
         self.id = unit_id()
         self.internet = None
-        self.button = button.Button(self.net, self.darts, self.care, lambda: self.internet)
         self.check = check.Check(self.net, self.darts, self.care)
         self.first = first.First(self.net, lambda: self.internet, self.fresh)
         self.darts.installed, self.darts.damaged, self.darts.broken = self.first.ready, self.first.damaged, self.first.broken
-        self.button.installing = lambda: self.first.phase in ("updating", "installing")
         self.last_view = 0.0
         self.lock, self.gathering = threading.Lock(), threading.Lock()
         self.cache, self.cache_at = {}, 0.0
@@ -86,7 +84,7 @@ class Board:
                 s["cams"] = c and {"count": len(c["ids"]), "plugged": len(c["real"]), "gone": c["gone"], "size": c["size"], "live": c["live"], "fps": c["fps"]}
                 s["facts"] = self.care.facts()
                 s["check"], s["support"] = self.check.view(), SUPPORT
-                s["power"] = {"asleep": self.darts.asleep, "phase": self.darts.power, "button": self.button.fitted, "light": button.level()}
+                s["power"] = {"asleep": self.darts.asleep, "phase": self.darts.power}
             self.cache, self.cache_at = s, time.monotonic()
             return s
 
@@ -274,7 +272,7 @@ def main():
     b = Handler.board = Board()
     os.makedirs(STATE, exist_ok=True)
     server = Server(("0.0.0.0", PORT), Handler)
-    for work in (b.net.loop, b.watch_internet, b.darts.loop, b.button.loop, b.first.loop,
+    for work in (b.net.loop, b.watch_internet, b.darts.loop, b.first.loop,
                  lambda: care.light(b.net), care.tidy_card, care.finish_update, lambda: tell_systemd(b.net)):
         threading.Thread(target=work, daemon=True).start()
     log("DartCraft board", b.id, "software", VERSION)

@@ -147,6 +147,7 @@ mkfs.vfat -F 32 -i "$NEW_BOOT" -n BOOT "$W/p1" >/dev/null
 [ "$(mdir -/ -b -i "$W/p1" :: | grep -vc '/$')" -eq "$(find "$B" -type f | wc -l)" ] || die "some start-up files are missing"
 mkfs.ext4 -q -F -L rootfs -U "$NEW_ROOT" -O ^metadata_csum_seed,^orphan_file -d "$R" "$W/p2" "${P2MB}M" 2>/dev/null ||
   mkfs.ext4 -q -F -L rootfs -U "$NEW_ROOT" -d "$R" "$W/p2" "${P2MB}M"
+tune2fs -o journal_data -e remount-ro "$W/p2" >/dev/null || die "could not protect the new file system against power cuts"
 e2fsck -fn "$W/p2" >/dev/null || die "the new file system has errors"
 dd if="$W/p1" of="$IMG" bs=512 seek="$P1" conv=notrunc,sparse status=none
 dd if="$W/p2" of="$IMG" bs=512 seek="$P2" conv=notrunc,sparse status=none

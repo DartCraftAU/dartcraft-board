@@ -261,6 +261,7 @@ class Check:
             out.append(item("Autodarts", bool(ready), "Ready" if ready else "Not signed in" if not s["signed_in"] else "No board" if not s["board"] else "Not calibrated",
                             "Go to the start page and finish the setup there."))
         out.append(self.heat())
+        out.append(self.power_cuts())
         out.append(item("Memory card space", f["disk_free"] >= 1, f"{f['disk_free']} GB free", "The card is nearly full. Send us these results so we can help."))
         if f["mem"] > 90:
             out.append(item("Memory", False, f"{f['mem']}% used", "Restart the board."))
@@ -269,6 +270,25 @@ class Check:
         if run("timedatectl", "show", "-p", "NTPSynchronized", "--value", timeout=5)[1].strip() == "no":
             out.append(item("Clock", False, "Not set", "Restart the board. The clock sets itself once the board is online."))
         return out
+
+    @staticmethod
+    def card():
+        """What the system itself says about the card: its settings, and MB written since the board started."""
+        dev = os.stat("/").st_dev
+        name = os.path.basename(os.path.realpath(f"/sys/dev/block/{os.major(dev)}:{os.minor(dev)}"))
+        written = read(f"/sys/fs/ext4/{name}/session_write_kbytes").strip()
+        return read(f"/proc/fs/ext4/{name}/options").split(), int(written) / 1000 if written.isdigit() else None
+
+    def power_cuts(self):
+        """Is the card set up for being switched off at the wall? See system/card-safe."""
+        words, _ = self.card()
+        if not words:
+            return item("Memory card", None, "Couldn\u2019t be checked")
+        if "ro" in words:
+            return item("Memory card", False, "Has a fault", "Unplug the kit, wait 10 seconds and plug it back in, so it can repair itself. If this comes back, send us these results.")
+        if "data=journal" not in words:
+            return item("Power cut protection", False, "Not on yet", "Restart the board in Settings, Power. Then check again. If this comes back, send us these results.")
+        return item("Power cut protection", True, "On")
 
     def heat(self):
         seen, slowed = [], False
@@ -293,6 +313,9 @@ class Check:
                  f"Software {read(os.path.join(HERE, 'VERSION')).strip()}, Autodarts {f.get('autodarts') or 'unknown'}", f"{f.get('model') or ''}", ""]
         mark = {True: "Good", False: "NEEDS ATTENTION", None: "Not measured"}
         lines += [f"{i['name']}: {i['value']} - {mark[i['ok']]}" for i in self.items]
+        mb, up = self.card()[1], float(read("/proc/uptime", "0").split()[0]) / 3600
+        if mb is not None and up:
+            lines += ["", f"Written to the card: {mb:.0f} MB in {up:.1f} hours"]
         if self.route:
             lines += ["", "Autodarts delay: " + ", ".join(f"{k} {'?' if v is None else f'{v:.0f} ms'}" for k, v in self.route.items())]
         return "\n".join(lines)
