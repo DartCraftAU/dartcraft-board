@@ -48,6 +48,14 @@ def clean(text):
     return re.sub(r"\b[A-Za-z0-9_\-]{12,}\.[A-Za-z0-9_\-]{12,}\.[A-Za-z0-9_\-]{12,}\b", "***", text)
 
 
+NOISE = re.compile(r"legacy unicast packet")       # other devices on the network asking in an old way: harmless, and every minute
+
+
+def quiet_log(text, keep=150):
+    """Log lines without the ones that only look like trouble."""
+    return "\n".join([l for l in text.splitlines() if not NOISE.search(l)][-keep:])
+
+
 def nap(seconds):
     time.sleep(seconds * SPEED)
 

@@ -2,7 +2,7 @@
 import fcntl, glob, os, pwd, re, shutil, struct, subprocess, threading, time
 
 import darts
-from common import CFG, HERE, PRODUCT, STATE, THERMAL, clean, hide, log, nap, read, read_json, run, write_json
+from common import CFG, HERE, PRODUCT, STATE, THERMAL, clean, hide, log, nap, quiet_log, read, read_json, run, write_json
 
 INSTALLER = "https://autodarts.sh"
 UPDATER = os.path.join(HERE, "system", "dartcraft-update")
@@ -208,9 +208,10 @@ class Care:
                  ("DartCraft", run("journalctl", "-u", "dartcraft-board", "-n", "300", "--no-pager", "-o", "short")[1]),
                  ("Updates", run("journalctl", "-u", "dartcraft-autodarts-update", "-u", "dartcraft-update", "-u", "dartcraft-copies", "-u", "dartcraft-data", "-n", "100", "--no-pager")[1]),
                  ("Autodarts", run("journalctl", "_UID=" + uid, "_SYSTEMD_USER_UNIT=autodarts.service", "-n", "300", "--no-pager")[1]),
-                 ("Warnings", run("journalctl", "-b", "-p", "warning", "-n", "150", "--no-pager")[1])]
+                 ("Warnings", quiet_log(run("journalctl", "-b", "-p", "warning", "-n", "3000", "--no-pager")[1]))]
         text = "\n".join(f"===== {t} =====\n{b.strip()}\n" for t, b in parts)
-        return hide(clean(text + ("\n" + self.recorder.text() if self.recorder else "")))
+        logs = self.recorder.text() if self.recorder else ""
+        return hide(clean((self.recorder.summary(logs) + "\n" if logs else "") + text + "\n" + logs))
 
     # ---- clock: these boards have no battery, and a wrong clock breaks the Autodarts sign-in
     def phone_clock(self, epoch_ms, tz):

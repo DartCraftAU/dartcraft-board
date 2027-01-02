@@ -6,7 +6,7 @@ The detailed one is switched on by the owner under More, and switches itself off
 import glob, json, os, re, signal, threading, time
 
 import check, common, darts
-from common import HERE, SPEED, STATE, clean, log, read, run
+from common import SPEED, STATE, clean, log, quiet_log, read, run
 
 DIR = os.path.join(STATE, "log")
 SMALL, OLDER, DETAIL = (os.path.join(DIR, n) for n in ("small.txt", "small-older.txt", "detailed.txt"))
@@ -19,11 +19,19 @@ LOOK, WATCH = 5 * SPEED, 0.5 * max(SPEED, 0.1)      # detailed: seconds between 
 KERNEL = re.compile(r"usb .*(disconnect|new .*device|not respond|reset|error)|uvcvideo.*(error|fail|non-zero)|i/o error|ext4-fs (error|warning)|mmc\d.*(error|timeout|crc)"
                     r"|out of memory|oom-kill|killed process|under-?voltage|thermal|segfault|hung task|rcu.*stall|oops|panic|watchdog", re.I)
 
+# What every healthy start says, and what would otherwise look like trouble
+NORMAL = re.compile(r"command line:|new usb device (found|strings)|registered thermal governor|watchdog.*(enabled|running|disabled|registered|using)|using .*watchdog", re.I)
+HEARD = os.path.join(os.environ.get("DC_RUN", "/run"), "dartcraft-log")      # there once the system's start-up lines of this start were read
 
-def stamp():
-    """The clock is wrong until the internet has set it, so the time since the start is there as well."""
-    up = float((read("/proc/uptime") or "0").split()[0])
-    return time.strftime("%d %b %H:%M:%S", time.localtime()) + f" +{int(up // 3600)}:{int(up // 60 % 60):02}:{int(up % 60):02}"
+
+def uptime():
+    return float((read("/proc/uptime") or "0").split()[0])
+
+
+def stamp(at=None):
+    """The clock is wrong until the internet has set it, so the time since the start is there as well. at: seconds since the start."""
+    up = uptime() if at is None else at
+    return time.strftime("%d %b %H:%M:%S", time.localtime(time.time() - (0 if at is None else max(0, uptime() - at)))) + f" +{int(up // 3600)}:{int(up // 60 % 60):02}:{int(up % 60):02}"
 
 
 def add(path, text):
@@ -66,6 +74,15 @@ def own_ticks(pid):
         return 0
 
 
+def dart(t):
+    """One dart in a few words: DART T20, 60 points, at x 0.01 y 0.61."""
+    try:
+        odd = [k for k in ("bouncer", "cheated", "failed") if t.get(k)]
+        return (f"DART {t['segmentName']}, {t['points']} point{'' if t['points'] == 1 else 's'}, at x {t['coordsX']:.2f} y {t['coordsY']:.2f}, {t.get('method')}" + (", " + " ".join(odd).upper() if odd else ""))
+    except (AttributeError, KeyError, TypeError, ValueError):      # a new Autodarts may say it another way
+        return "DART " + clean(json.dumps(t, separators=(",", ":")))[:300]
+
+
 class Recorder:
     def __init__(self, network, board_darts, care, version):
         self.net, self.darts, self.care, self.version = network, board_darts, care, version
@@ -90,8 +107,8 @@ class Recorder:
             self.said[text] = now
         self.note(text)
 
-    def note(self, text, urgent=True):
-        line = f"{stamp()}  {clean(str(text))[:400]}"
+    def note(self, text, urgent=True, at=None):
+        line = f"{stamp(at)}  {clean(str(text))[:400]}"
         with self.lock:
             self.small = (self.small + [line])[-500:]
             if self.left:
@@ -180,6 +197,27 @@ class Recorder:
                 if os.path.exists(f):
                     os.remove(f)
 
+    def summary(self, text):
+        """The first thing to read: what stands out in both logs."""
+        def numbers(what):
+            return [int(x) for x in re.findall(what, text)]
+        heat, cpu, wifi, free = numbers(r", temp (\d+)"), numbers(r"  cpu (\d+)%"), numbers(r"wifi (-\d+) dBm"), numbers(r", free (\d+) MB")
+        cams = [[int(x) for x in c.split("/")] for c in re.findall(r"cams (\d+(?:/\d+)+)", text)]
+        on = [c for c in cams if max(c)]         # all at 0: the cameras are resting
+        count = lambda what: len(re.findall(what, text))
+        last = text.partition("===== Detailed log")[0]
+        seen = lambda what: len(re.findall(what, last))
+        rows = [("Hottest", f"{max(heat)} \u00b0C" + (", slowed down to cool" if " SLOWED" in text else "") if heat else "not measured"),
+                ("Busiest", f"{max(cpu)}% of the processor" if cpu else "not measured"),
+                ("Least free memory", f"{min(free)} MB" if free else "not measured"),
+                ("Weakest Wi-Fi", f"{min(wifi)} dBm" + (", weak" if min(wifi) < -70 else "") if wifi else "no Wi-Fi measured"),
+                ("Slowest camera in use", f"{min(min(c) for c in on)} pictures a second" if on else "cameras not in use"),
+                ("Times a camera was slow or missing", sum(min(c) < 20 for c in on)),
+                ("Internet lost", seen(r"internet NO")), ("Switched off at the wall, or stopped suddenly", seen(r"Before this the power went off")),
+                ("USB unplugged", seen(r"USB disconnect")), ("Memory card errors", seen(r"(?i)system: .*(ext4-fs (error|warning)|i/o error|mmc\d.*(error|timeout|crc))")),
+                ("Darts in the detailed log", count(r"DART ") if size(DETAIL) else "no detailed log")]
+        return "===== Summary =====\n" + "\n".join(f"{a}: {b}" for a, b in rows) + "\n"
+
     def text(self):
         """For the report."""
         self.save()
@@ -258,20 +296,29 @@ class Recorder:
             fd = os.open("/dev/kmsg", os.O_RDONLY)
         except OSError:
             return
-        many = [0, 0.0]
+        many, since = [0, 0.0], uptime() if os.path.exists(HEARD) else 0      # after an update of this software: only what is new
+        try:
+            open(HEARD, "w").close()
+        except OSError:
+            pass
         while True:
             try:
-                text = os.read(fd, 8192).decode(errors="replace").partition(";")[2].split("\n")[0]
+                head, _, text = os.read(fd, 8192).decode(errors="replace").partition(";")
+                text, at = text.split("\n")[0], int(head.split(",")[2]) / 1e6
             except BrokenPipeError:         # news came faster than we read: go on with the oldest there is
                 continue
             except OSError:
                 return
-            if KERNEL.search(text):
+            except (IndexError, ValueError):
+                continue
+            if at < since or at < 40 and "new " in text and "usb" in text:       # the cameras being there at a start is no news
+                continue
+            if KERNEL.search(text) and not NORMAL.search(text):
                 if time.monotonic() - many[1] > 600 * SPEED:
                     many = [0, time.monotonic()]
                 many[0] += 1
                 if many[0] <= 40:           # a loose plug can say the same thing thousands of times
-                    self.note("system: " + text + (" (and more like this, left out for 10 minutes)" if many[0] == 40 else ""))
+                    self.note("system: " + text + (" (and more like this, left out for 10 minutes)" if many[0] == 40 else ""), at=at)
 
     # ---- detailed
     def journal(self):
@@ -279,7 +326,7 @@ class Recorder:
         uid = str(self.care.uid())
         out = run("journalctl", "--no-pager", "-q", "-o", "short", "--show-cursor", "-n", "400" if self.cursor else "50",
                   *(["--after-cursor", self.cursor] if self.cursor else []), "_UID=" + uid, "+", "PRIORITY=0", "+", "PRIORITY=1", "+", "PRIORITY=2", "+", "PRIORITY=3", "+", "PRIORITY=4", timeout=20)[1]
-        lines = out.splitlines()
+        lines = quiet_log(out, 400).splitlines()
         if lines and lines[-1].startswith("-- cursor: "):
             self.cursor = lines.pop()[11:].strip()
         with self.lock:
@@ -305,7 +352,7 @@ class Recorder:
                 time.sleep(nap)
 
     def hour(self):
-        before, seen, looked, minute = busy_ticks(), None, time.monotonic(), time.monotonic()
+        before, seen, known, looked, minute = busy_ticks(), None, [], time.monotonic(), time.monotonic()
         auto, own, hz = self.find(), own_ticks(os.getpid()), os.sysconf("SC_CLK_TCK")
         while self.left:
             now = time.monotonic()
@@ -314,7 +361,10 @@ class Recorder:
             throws = a.get("throws") or []
             what = (code, a.get("running"), a.get("status"), a.get("event"), json.dumps(throws, separators=(",", ":")))
             if what != seen:
-                self.fine(f"darts: {a.get('status')} / {a.get('event')}, {len(throws)} in the board" + (f", last {clean(json.dumps(throws[-1], separators=(',', ':')))[:300]}" if throws else "")
+                had = known if seen else []         # a dart is told once: not again when the takeout starts or a dart is taken back
+                new = [dart(t) for t in throws[len(had):]] or (["corrected to" + dart(throws[-1])[4:]] if throws and len(throws) == len(had) and throws != had else [])
+                known = throws if code == 200 else had
+                self.fine(f"darts: {a.get('status')} / {a.get('event')}, {len(throws)} in the board" + "".join(", " + n for n in new)
                           if code == 200 else f"darts: no answer from Autodarts ({code})")
                 seen = what
             if now - looked >= LOOK:
