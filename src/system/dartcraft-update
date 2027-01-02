@@ -183,6 +183,9 @@ def install(force):
     os.remove(archive)
     if version_in(fresh) != new or not os.path.isfile(fresh + "/board.py"):
         raise RuntimeError("The update is not complete.")
+    if os.path.exists("/etc/dartcraft/two-copies") and not os.path.isfile(fresh + "/system/two-copies"):
+        shutil.rmtree(fresh, ignore_errors=True)        # a version from before cards had two system copies: the board couldn't find its settings
+        raise RuntimeError(f"Version {new} is too old for this board.")
     shutil.rmtree(folder, ignore_errors=True)
     os.rename(fresh, folder)
     os.sync()

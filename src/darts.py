@@ -12,6 +12,9 @@ NO_AUTO_SLEEP = os.path.join(STATE, "no-auto-sleep")    # there when the owner s
 SLEEP_AFTER = os.path.join(STATE, "auto-sleep.json")    # the time the owner chose
 SLEEP_CHOICES = (15, 30, 60, 120, 240)                  # minutes without anything happening on the board
 SLEEP_START = 0             # what every board starts with: 0 is off, or one of the choices. The light ring stays lit, so a sleeping board looks ready
+SETTLE = 90 * SPEED          # a kit that is set up gets this long after a start before the page says that something is wrong
+STEADY = 20 * SPEED          # the cameras have to look the same for this long before anything is changed by itself,
+STEADY_SET_UP = 60 * SPEED   # and longer on a kit that already works
 QUIET = 1800 * SPEED        # updates wait until nothing has happened on the board for this long
 
 
@@ -78,6 +81,8 @@ class Darts:
         self.answered, self.answered_at = False, time.monotonic()   # the last answers, for the light in the button
         self.last_state, self.last_cams = {}, None
         self.up_since = None                # Autodarts answers since
+        self.blocked, self.blocked_at = "", time.monotonic()    # why Autodarts can't score or calibrate now, and since when
+        self.look, self.look_at = None, time.monotonic()    # which cameras there are, and since when
 
     # ---- is someone playing?
     def watch(self):
@@ -199,9 +204,15 @@ class Darts:
                "login": {"active": bool(login.get("active")), "url": login.get("verificationUriComplete") or "",
                          "code": login.get("userCode") or "", "error": login.get("error") or ""},
                "board": board, "pending": bool(status.get("setupPending")),
+               "blocked": self.why_not(status),
                "calibrated": bool(status.get("calibrated")) and not read_json(CAMFILE).get("recalibrate"),
                "busy": self.busy, "error": self.error, "playing": self.playing(),
                "young": time.monotonic() - self.up_since < 25 * SPEED}      # just started: the account and cameras may still be on their way
+        if out["calibrated"] and board and not self.set_up():
+            try:
+                write_json(CAMFILE, {**read_json(CAMFILE), "set_up": True})
+            except OSError:
+                pass                        # the next round does it
         if out["calibrated"] and self.failed_before_first:      # sorted out since, for example in the board manager
             self.error = out["error"] = ""
             self.failed_before_first = False
@@ -219,6 +230,17 @@ class Darts:
                 out["board_name"] = next((x.get("name") for x in b.get("all") or [] if x.get("id") == board), "") or ""
         self.answered, self.answered_at, self.last_state = True, time.monotonic(), out
         return out
+
+    def why_not(self, status):
+        """Autodarts calibrates and scores only while it is connected to its own service. "" when all is well,
+        "taken": another unit or card has claimed this board since, so this one's key is refused. A short hiccup isn't worth telling."""
+        blocker = status.get("blocker")
+        refused = status.get("cloud") == "refused" and status.get("cloudRefusal") == "invalidKey"   # as seen on a real
+        why = "taken" if status.get("takenOver") or refused else "" if blocker in (None, "", "none") else str(blocker)
+        if why != self.blocked:
+            log("Autodarts is held up by:", why or "nothing", "- connection", status.get("cloud"), status.get("cloudRefusal"))
+            self.blocked, self.blocked_at = why, time.monotonic()
+        return why if why and time.monotonic() - self.blocked_at > 20 * SPEED else ""
 
     def known_boards(self):
         """The list we have. Refreshed on the side, so the page never waits for the internet."""
@@ -251,6 +273,7 @@ class Darts:
         try:
             self.error = ""
             self.busy = "Moving your board here" if board_id else "Creating your board"
+            had = obj(obj(obj(api("GET", "/api/system")[1]).get("config")).get("auth")).get("boardId")
             if board_id:
                 code, _ = api("POST", "/api/user/boards/claim", {"boardId": board_id}, timeout=30)
             else:
@@ -259,10 +282,19 @@ class Darts:
             if code not in (200, 201, 204):
                 self.error = "Autodarts did not accept that. Please try again."
                 return
+            if board_id and board_id != had:    # a replacement card or kit: a calibration that came along fits the old one
+                write_json(CAMFILE, {**read_json(CAMFILE), "recalibrate": True})
             api("POST", "/api/setup/finish", timeout=20)
             nap(2)
             os.sync()
             self.list_boards(fresh=True)
+            for _ in range(20):             # a board that was taken over: connected again before the page moves on
+                self.why_not(obj(obj(api("GET", "/api/system")[1]).get("status")))
+                if self.blocked != "taken":
+                    break
+                nap(2)
+            else:
+                self.error = "That didn\u2019t work yet. Wait a minute, then try again."
         finally:
             self.busy = ""
             self.lock.release()
@@ -298,19 +330,54 @@ class Darts:
                 "size": [cam.get("width"), cam.get("height")]}
         return self.last_cams
 
+    @staticmethod
+    def set_up():
+        """This kit has worked before. Right after a start that says more than what Autodarts answers, as the
+        cameras turn up one by one and the calibration is only known after a while."""
+        seen = read_json(CAMFILE)
+        return bool(seen.get("set_up") or seen.get("recalibrate") is False) and not seen.get("recalibrate")
+
+    def settling(self, s, cams):
+        """A kit that is set up, still on its way after a start. The page waits instead of asking for anything."""
+        if not s.get("running") or self.up_since is None or time.monotonic() - self.up_since > SETTLE or not self.set_up():
+            return False
+        if not s["signed_in"] or not s["board"]:
+            return s["young"]
+        return not (s["calibrated"] and cams and len(cams["ids"]) >= 3
+                    and len(cams["ids"]) == len(cams["chosen"]))
+
+    def must_check(self, cams):
+        """Is there something to set right by itself?"""
+        if not cams or not cams["real"]:
+            return False
+        seen = read_json(CAMFILE)
+        if self.set_up():                   # only for a camera that was swapped for another one
+            return self.needs_choosing(cams) and seen.get("plugged") != cams["real"]
+        return bool(self.needs_choosing(cams) and seen.get("plugged") != cams["real"] or not cams["gone"] and sorted(cams["ids"]) != seen.get("ids"))
+
+    def steady(self, cams):
+        """The same cameras for a while. They turn up one by one after a start, and a half finished list is no reason to change anything."""
+        look = cams and (cams["chosen"], cams["real"], cams["junk"], cams["gone"])
+        if look != self.look:
+            self.look, self.look_at = look, time.monotonic()
+        return time.monotonic() - self.look_at >= (STEADY_SET_UP if self.set_up() else STEADY)
+
     def needs_choosing(self, info):
         """A choice made by hand stays, and an unplugged camera keeps its place, so pushing a loose cable
         back in just works. Only step in when something plugged in ought to be used and isn't."""
         if not info["real"] or len(info["real"]) > CAMERAS:
             return False
         unused = set(info["real"]) - set(info["ids"])
+        if not unused and self.set_up():
+            return False                    # a camera that isn't ready yet, or is unplugged: there is nothing to put in its place
         plugged = read_json(CAMFILE).get("plugged")
         return bool(info["junk"] or (unused and (len(info["ids"]) < 3 or info["gone"] or plugged != info["real"])))
 
     def choose(self, info):
         """Select every real camera. Cameras that were right keep their place."""
         new = [i for i in info["real"] if i not in info["ids"]]
-        ids = [i if i in info["ids"] else new.pop(0) if new else None for i in info["chosen"]]
+        keep = self.set_up()                # the order decides which calibration belongs to which camera, so a missing one keeps its place
+        ids = [i if i in info["ids"] else new.pop(0) if new else i if keep else None for i in info["chosen"]]
         ids = [i for i in ids if i] + new
         code, _ = api("PATCH", "/api/config", {"cam": {"cams": ids}})
         now = self.cameras()
@@ -320,18 +387,19 @@ class Darts:
             write_json(CAMFILE, {**read_json(CAMFILE), "recalibrate": True})
         return now if done else None
 
-    def streaming(self, count, fps):
-        """True when every camera keeps up a steady picture."""
+    def streaming(self, count, fps, patience=30):
+        """True when every camera keeps up a steady picture, three times in a row. Right after a start that can take a while."""
         api("PUT", "/api/start")
         nap(10)
-        worst = None
-        for _ in range(3):
+        good, until = 0, time.monotonic() + patience * SPEED
+        while True:
             live = obj(api("GET", "/api/cams/stats")[1]).get("fps") or []
-            if len(live) != count:
+            good = good + 1 if len(live) == count and min(live) >= fps * 0.6 else 0
+            if good >= 3:
+                return True
+            if not good and time.monotonic() > until:
                 return False
-            worst = live if worst is None else [min(a, b) for a, b in zip(worst, live)]
             nap(2)
-        return bool(worst) and min(worst) >= fps * 0.6
 
     def check_cameras(self):
         """Select the real cameras, then keep the first picture size at which every one really works."""
@@ -358,10 +426,12 @@ class Darts:
             n, before = len(info["ids"]), info["size"]
             current = tuple(before) if before[0] else None
             order = ([current] if current else []) + [s for s in info["sizes"] if s != current]
+            if current and not chosen and self.set_up():
+                order = [current]               # another picture size would cost them their calibration
             for w, h in order[:6]:
                 if (w, h) != current:
                     api("PATCH", "/api/config", {"cam": {"width": w, "height": h}})
-                ok = self.streaming(n, info["fps"])
+                ok = self.streaming(n, info["fps"], 30 if (w, h) == order[0] else 6)
                 if not ok and chosen:       # a new selection may need Autodarts to start again
                     chosen = False
                     self.restart()
@@ -389,6 +459,12 @@ class Darts:
 
     def calibrate(self):
         info = self.cameras()
+        for _ in range(30):                 # asked for right after a start: give the cameras their time
+            if info and len(info["ids"]) >= 3 and len(info["ids"]) == len(info["chosen"]) \
+                    or self.up_since is None or time.monotonic() - self.up_since > SETTLE:
+                break
+            nap(2)
+            info = self.cameras()
         if info and self.needs_choosing(info):
             self.check_cameras()            # pointless to calibrate before the cameras are right
             info = self.cameras()
@@ -404,23 +480,42 @@ class Darts:
             if not self.streaming(len(info["ids"]), info["fps"]):
                 self.error = "Not every camera is giving a picture yet. Check the camera cables, then try again."
                 return
-            code, _ = api("POST", "/api/config/calibration/auto", timeout=120)
-            log("calibration answer", code)
-            done = False
-            for _ in range(15):
-                if code not in (200, 201, 202, 204):
+            done, trouble = False, ""
+            for turn in (1, 2, 3):          # the first try can come too early: again before anyone hears about it
+                for _ in range(20):         # without its connection Autodarts refuses, whatever the cameras see
+                    self.why_not(obj(obj(api("GET", "/api/system")[1]).get("status")))
+                    if not self.blocked:
+                        break
+                    nap(2)
+                if self.blocked:
+                    trouble = ("This board is being used by another unit now." if self.blocked == "taken" else
+                               "Autodarts isn\u2019t connected right now, so it can\u2019t calibrate. Wait a few minutes, then try again." if self.blocked == "noConnection" else
+                               "Autodarts isn\u2019t ready to calibrate. Restart Autodarts in Settings, then try again.")
+                    log("calibration not asked for, Autodarts is held up by:", self.blocked)
                     break
-                if obj(obj(api("GET", "/api/system")[1]).get("status")).get("calibrated"):
-                    done = True
+                code, _ = api("POST", "/api/config/calibration/auto", timeout=120)
+                log("calibration asked for, answer", code)
+                for _ in range(15):
+                    if code not in (200, 201, 202, 204, 409):
+                        break
+                    status = obj(obj(api("GET", "/api/system")[1]).get("status"))
+                    if status.get("calibrated") and not status.get("calibratingCams") and (code != 409 or first):
+                        done = True         # after a 409 (Autodarts is still busy) only when it got there by itself
+                        break
+                    if code == 409 and not first and not status.get("calibratingCams"):
+                        break
+                    nap(2)
+                if done or turn == 3:
+                    trouble = "Autodarts is still busy. Wait a minute, then try again." if code == 409 else ""
                     break
-                nap(2)
+                nap(8)
             if done:
                 os.sync()               # the plug may be pulled any moment now
                 write_json(CAMFILE, {**read_json(CAMFILE), "recalibrate": False})
             else:
                 self.failed_before_first = first
-                self.error = ("Calibration didn\u2019t work. Take every dart out, turn the light ring on, make sure nothing "
-                              "blocks the cameras, then try again.")
+                self.error = trouble or ("Calibration didn\u2019t work. Take every dart out, turn the light ring on, make sure nothing "
+                                         "blocks the cameras, then try again.")
         finally:
             self.busy = ""
             self.lock.release()
@@ -474,9 +569,8 @@ class Darts:
                 if not (s["signed_in"] and s["board"]):
                     continue                # one thing at a time: first the account, then the cameras
                 cams = self.cameras()       # a new, missing or swapped camera is checked by itself
-                seen = read_json(CAMFILE)
-                if cams and cams["real"] and (self.needs_choosing(cams) and seen.get("plugged") != cams["real"]
-                                              or not cams["gone"] and sorted(cams["ids"]) != seen.get("ids")):
+                if self.steady(cams) and self.must_check(cams):
+                    log("cameras changed:", len(cams["chosen"]), "selected,", len(cams["ids"]), "of them working,", len(cams["real"]), "plugged in")
                     self.check_cameras()
             except Exception as e:
                 log("autodarts:", repr(e))

@@ -8,7 +8,7 @@ import json, os, re, socket, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-import care, check, darts, first, network
+import care, check, darts, first, network, record
 from common import CFG, HERE, PRODUCT, STATE, SUPPORT, log, nap, read, unit_id
 
 PATIENCE = 4            # seconds a page waits for news before it gets what was known last
@@ -34,6 +34,8 @@ class Board:
         self.check = check.Check(self.net, self.darts, self.care)
         self.first = first.First(self.net, lambda: self.internet, self.fresh)
         self.darts.installed, self.darts.damaged, self.darts.broken = self.first.ready, self.first.damaged, self.first.broken
+        self.recorder = self.care.recorder = record.Recorder(self.net, self.darts, self.care, VERSION)
+        self.care.internet = lambda: self.internet
         self.last_view = 0.0
         self.lock, self.gathering = threading.Lock(), threading.Lock()
         self.cache, self.cache_at = {}, 0.0
@@ -82,6 +84,8 @@ class Board:
                 s["darts"] = self.darts.state()
                 c = self.darts.cameras() if s["darts"]["running"] else None
                 s["cams"] = c and {"count": len(c["ids"]), "plugged": len(c["real"]), "gone": c["gone"], "size": c["size"], "live": c["live"], "fps": c["fps"]}
+                if s["darts"]["running"]:
+                    s["darts"] = {**s["darts"], "settling": self.darts.settling(s["darts"], c), "checking": not s["darts"]["calibrated"] and self.darts.must_check(c)}
                 s["facts"] = self.care.facts()
                 s["check"], s["support"] = self.check.view(), SUPPORT
                 s["power"] = {"asleep": self.darts.asleep, "phase": self.darts.power}
@@ -241,6 +245,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/cameras": lambda: (d.asleep and d.wake_up(), d.check_cameras()), "/api/calibrate": lambda: (d.asleep and d.wake_up(), d.calibrate()),
                 "/api/power": d.wake_up if body.get("on") else d.sleep}
         if path in jobs:
+            log("page asked for", path, "-", round(d.up_since and time.monotonic() - d.up_since or 0), "seconds after Autodarts started")
             if d.busy or d.power:
                 return self.send(409, {"error": "One moment, still busy."})
             threading.Thread(target=jobs[path], daemon=True).start()
@@ -275,6 +280,10 @@ def main():
     for work in (b.net.loop, b.watch_internet, b.darts.loop, b.first.loop,
                  lambda: care.light(b.net), care.tidy_card, care.finish_update, lambda: tell_systemd(b.net)):
         threading.Thread(target=work, daemon=True).start()
+    try:
+        b.recorder.begin()
+    except Exception as e:          # a log that can't be kept is no reason not to start
+        print("record:", repr(e), flush=True)
     log("DartCraft board", b.id, "software", VERSION)
     server.serve_forever()
 

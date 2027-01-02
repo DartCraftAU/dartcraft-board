@@ -1,0 +1,13 @@
+[Unit]
+Description=DartCraft: checks that this system copy works, and keeps a spare one
+ConditionPathExists=/etc/dartcraft/two-copies
+After=dartcraft-board.service
+
+[Service]
+ExecStart=/opt/dartcraft/current/system/two-copies watch
+Restart=on-failure
+RestartSec=60
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

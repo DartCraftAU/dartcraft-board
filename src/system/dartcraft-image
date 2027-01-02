@@ -4,11 +4,13 @@
 # The board itself isn't changed. Wi-Fi, Autodarts account, calibration, passwords, keys and logs stay
 # out of the image, and it is checked for them before it is finished. Needs about 8 GB free.
 # Autodarts itself stays out too: its terms don't allow passing it on. Owners install it during setup.
+# On a BTT Pi the card gets room for two system copies and the settings they share, see two-copies. The image holds one copy. The
+# board fills the card and makes the second by itself at its first start, so the image stays small. --one-copy makes the old kind.
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "Run: sudo dartcraft-image"; exit 1; }
 START=$(date +%s)
-BETA_OK=no; NO_UPDATES_OK=no
-for a in "$@"; do case "$a" in --beta) BETA_OK=yes ;; --no-updates) NO_UPDATES_OK=yes ;; *) echo "Unknown option: $a"; exit 1 ;; esac; done
+BETA_OK=no; NO_UPDATES_OK=no; ONE=no
+for a in "$@"; do case "$a" in --beta) BETA_OK=yes ;; --no-updates) NO_UPDATES_OK=yes ;; --one-copy) ONE=yes ;; *) echo "Unknown option: $a"; exit 1 ;; esac; done
 say() { printf '\n== %s\n' "$*"; }
 die() { echo "STOPPED: $*" >&2; exit 1; }
 
@@ -20,7 +22,7 @@ if [ -z "${DC_DISK:-}" ]; then
   BOOT=""; for b in /boot/firmware /boot; do mountpoint -q "$b" && { BOOT=$b; break; }; done
   [ -n "$BOOT" ] || die "no boot partition found"
   DISK=/dev/$(lsblk -no PKNAME "$ROOTDEV")
-  BOOTDEV=$(findmnt -no SOURCE "$BOOT")
+  BOOTDEV=$(findmnt -no SOURCE "$BOOT"); BOOTDEV=${BOOTDEV%%\[*}      # on a card with two copies /boot is a folder of that part
   FREE=$(df --output=avail -m /var/tmp | tail -1)
   [ "$FREE" -gt 7000 ] || die "only ${FREE} MB free, at least 7000 MB is needed. Use a 32 GB card for this board."
   UUID_ROOT=$(blkid -s UUID -o value "$ROOTDEV"); UUID_BOOT=$(blkid -s UUID -o value "$BOOTDEV")
@@ -39,9 +41,20 @@ print(c.get("customer_update_url") or (own if own.startswith("https://") else ""
 echo "Version $VERSION, updates from ${UPDATES:-nowhere}"
 TABLE=$(sfdisk -d "$DISK")
 OLD_ID=$(sed -n 's/^label-id: 0x//p' <<<"$TABLE")
-[ "$(grep -c 'start=' <<<"$TABLE")" -eq 2 ] || die "expected exactly two partitions on the card"
+PARTS=$(grep -c 'start=' <<<"$TABLE")
+FROM_TWO=no; [ ! -e "${SRC%/}/etc/dartcraft/two-copies" ] || FROM_TWO=yes
+[ "$PARTS" -eq $([ $FROM_TWO = yes ] && echo 4 || echo 2) ] || die "the card isn't divided the way it should be"
+TWO=no; if [ -f "$BOOT/armbianEnv.txt" ] && [ $ONE = no ]; then TWO=yes; fi
+[ $TWO = yes ] || [ $FROM_TWO = no ] || die "a board with two copies can only make a card with two copies"
+TOOLS=$(dirname "$(readlink -f "$0")")
 field() { grep 'start=' <<<"$TABLE" | sed -n "$1p" | sed -nE "s/.*$2= *([0-9a-fA-F]+).*/\1/p"; }
 P1=$(field 1 start); P1LEN=$(field 1 size); P2=$(field 2 start); P1TYPE=$(field 1 type)
+# Two copies: start-up files 512 MB, a gap of 4 MB for the note of which copy starts, 8 GB for each copy, the rest for the settings.
+# The start of the gap is fixed in two-copies and two-copies.cmd too
+if [ $TWO = yes ]; then
+  [ "$P1" -eq 8192 ] || die "the start-up part isn't where it is expected"
+  P1LEN=1048576; P2=$((0x102000 + 8192)); COPY=16777216; P3=$((P2 + COPY)); P4=$((P3 + COPY)); P4LEN=2097152
+fi
 
 MODEL=$(tr -d '\0' <"${DC_MODEL:-/proc/device-tree/model}" 2>/dev/null | sed -E 's/ Rev.*//; s/[^A-Za-z0-9]+/-/g' | tr 'A-Z' 'a-z' || true)
 NAME="dartcraft-${MODEL:-board}-$VERSION-$(date +%Y%m%d)"
@@ -57,7 +70,7 @@ adsvc stop
 sync
 rsync -aHAXx --numeric-ids \
   --exclude='/proc/*' --exclude='/sys/*' --exclude='/dev/*' --exclude='/run/*' --exclude='/tmp/*' --exclude='/var/tmp/*' \
-  --exclude='/mnt/*' --exclude='/media/*' --exclude=/lost+found --exclude='/boot/firmware/*' \
+  --exclude='/mnt/*' --exclude='/media/*' --exclude='/data/*' --exclude='/card/*' --exclude=/lost+found --exclude='/boot/firmware/*' \
   --exclude='/etc/NetworkManager/system-connections/*' --exclude='/etc/netplan/*' --exclude='/var/lib/NetworkManager/*' \
   --exclude='/etc/wpa_supplicant/*.conf' --exclude='/var/lib/dhcp/*' --exclude='/var/lib/dhcpcd/*' \
   --exclude='/etc/ssh/ssh_host_*' --exclude='/etc/machine-id' --exclude='/var/lib/dbus/machine-id' \
@@ -74,6 +87,11 @@ rsync -aHAXx --numeric-ids \
   "${SRC%/}/" "$R/" || [ $? -eq 24 ]
 if [ "${BOOT%/}" = "${SRC%/}/boot" ]; then find "$R/boot" -mindepth 1 -delete; fi
 rsync -rt --exclude='System Volume Information' "$BOOT/" "$B/"
+BB=$B
+if [ $TWO = yes ]; then      # the start-up files of copy a go in its own folder, next to the script that picks a copy
+  mkdir -p "$W/card/a"; mv "$B"/* "$W/card/a/"; rm -f "$W/card/a/.next"; rm -rf "$B"; B=$W/card/a; BB=$W/card
+  cp "$TOOLS/two-copies.scr" "$BB/boot.scr"
+fi
 adsvc start
 
 say "Making the copy factory new"
@@ -85,9 +103,23 @@ for f in "$R/etc/fstab" "$B/cmdline.txt" "$B/armbianEnv.txt" "$B/extlinux/extlin
 done
 grep -qE "$NEW_ID|$NEW_ROOT" "$R/etc/fstab" || die "could not set the new card IDs"
 grep -qsE "$NEW_ID|$NEW_ROOT" "$B/cmdline.txt" "$B/armbianEnv.txt" || die "could not set the new start-up IDs"
+if [ $TWO = yes ]; then
+  sed -i "s/^rootdev=.*/rootdev=PARTUUID=$NEW_ID-02/" "$B/armbianEnv.txt"
+  # a system that stops with a fault starts again by itself, and after a few tries the other copy takes over. 30 is on purpose longer
+  # than the 14 seconds of the chip's watchdog: a forced restart while that is counting hangs on a BTT Pi, so the watchdog has to be first
+  grep -qE '^extraargs=.*panic=' "$B/armbianEnv.txt" || {
+    grep -q '^extraargs=' "$B/armbianEnv.txt" || echo 'extraargs=fsck.repair=yes' >>"$B/armbianEnv.txt"
+    sed -i 's/^extraargs=.*/& panic=30/' "$B/armbianEnv.txt"; }
+  awk '$1 ~ /^#/ || NF < 4 || ($2 != "/" && $2 != "/boot" && $2 != "/card")' "$R/etc/fstab" >"$W/fstab"
+  printf 'PARTUUID=%s-02 / ext4 defaults,errors=remount-ro,noatime,commit=5 0 1\nPARTUUID=%s-01 /card vfat ro,nofail 0 2\n/card/a /boot none bind,nofail 0 0\n' "$NEW_ID" "$NEW_ID" | cat - "$W/fstab" >"$R/etc/fstab"
+  mkdir -p "$R/card" "$R/data"; touch "$R/etc/dartcraft/two-copies" "$R/etc/dartcraft/new-data"
+  "$TOOLS/two-copies" restarts "$R" || die "could not set the restart rules"
+  for u in dartcraft-data.service dartcraft-copies.service; do [ -f "$R/etc/systemd/system/$u" ] || die "$u is missing. Update this board first"; done
+fi
 : >"$R/etc/machine-id"
 touch "$R/etc/dartcraft/first-boot"
 mkdir -p "$R/var/lib/dartcraft" "$R/boot/firmware"
+case "$VERSION" in *-beta*) touch "$R/var/lib/dartcraft/beta" ;; esac       # a test image stays on beta versions
 if [ -d "$R/usr/share/netplan" ]; then
   (umask 077; printf 'network:\n  version: 2\n  renderer: NetworkManager\n' >"$R/etc/netplan/01-dartcraft.yaml")
 fi
@@ -155,12 +187,21 @@ IMG=$OUT/$NAME.img
 rm -f "$IMG" "$IMG.xz"
 truncate -s $((P2 * 512 + P2MB * 1048576)) "$IMG"
 dd if="$DISK" of="$IMG" bs=512 count="$P1" conv=notrunc status=none     # some boards keep their boot loader here
-printf 'label: dos\nlabel-id: 0x%s\nunit: sectors\n\nstart=%s, size=%s, type=%s, bootable\nstart=%s, size=%s, type=83\n' \
-  "$NEW_ID" "$P1" "$P1LEN" "$P1TYPE" "$P2" $((P2MB * 2048)) | sfdisk -q --no-reread --no-tell-kernel --wipe never "$IMG"
+if [ $TWO = yes ]; then
+  # The parts are laid out for the whole card, but the image stops where copy a does
+  [ $((P2MB * 2048)) -le $COPY ] || die "the system is too big for its part of the card"
+  truncate -s $(((P4 + P4LEN) * 512)) "$IMG"
+  printf 'label: dos\nlabel-id: 0x%s\nunit: sectors\n\nstart=%s, size=%s, type=%s, bootable\nstart=%s, size=%s, type=83\nstart=%s, size=%s, type=83\nstart=%s, size=%s, type=83\n' \
+    "$NEW_ID" "$P1" "$P1LEN" "$P1TYPE" "$P2" "$COPY" "$P3" "$COPY" "$P4" "$P4LEN" | sfdisk -q --no-reread --no-tell-kernel --wipe never "$IMG"
+  truncate -s $((P2 * 512 + P2MB * 1048576)) "$IMG"
+else
+  printf 'label: dos\nlabel-id: 0x%s\nunit: sectors\n\nstart=%s, size=%s, type=%s, bootable\nstart=%s, size=%s, type=83\n' \
+    "$NEW_ID" "$P1" "$P1LEN" "$P1TYPE" "$P2" $((P2MB * 2048)) | sfdisk -q --no-reread --no-tell-kernel --wipe never "$IMG"
+fi
 truncate -s $((P1LEN * 512)) "$W/p1"
 mkfs.vfat -F 32 -i "$NEW_BOOT" -n BOOT "$W/p1" >/dev/null
-(shopt -s dotglob; cd "$B" && mcopy -s -m -i "$W/p1" ./* ::) || die "could not copy the start-up files"
-[ "$(mdir -/ -b -i "$W/p1" :: | grep -vc '/$')" -eq "$(find "$B" -type f | wc -l)" ] || die "some start-up files are missing"
+(shopt -s dotglob; cd "$BB" && mcopy -s -m -i "$W/p1" ./* ::) || die "could not copy the start-up files"
+[ "$(mdir -/ -b -i "$W/p1" :: | grep -vc '/$')" -eq "$(find "$BB" -type f | wc -l)" ] || die "some start-up files are missing"
 mkfs.ext4 -q -F -L rootfs -U "$NEW_ROOT" -O ^metadata_csum_seed,^orphan_file -d "$R" "$W/p2" "${P2MB}M" 2>/dev/null ||
   mkfs.ext4 -q -F -L rootfs -U "$NEW_ROOT" -d "$R" "$W/p2" "${P2MB}M"
 tune2fs -o journal_data -e remount-ro "$W/p2" >/dev/null || die "could not protect the new file system against power cuts"

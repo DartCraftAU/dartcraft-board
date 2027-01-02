@@ -257,12 +257,13 @@ class Check:
         f, s = self.care.facts(), self.darts.state()
         out = []
         if s.get("running"):
-            ready = s["signed_in"] and s["board"] and s["calibrated"]
-            out.append(item("Autodarts", bool(ready), "Ready" if ready else "Not signed in" if not s["signed_in"] else "No board" if not s["board"] else "Not calibrated",
+            held = {"": "", "taken": "In use on another unit", "noConnection": "Not connected"}.get(s.get("blocked", ""), "Not ready")
+            ready = s["signed_in"] and s["board"] and s["calibrated"] and not held
+            out.append(item("Autodarts", bool(ready), "Ready" if ready else "Not signed in" if not s["signed_in"] else "No board" if not s["board"] else held or "Not calibrated",
                             "Go to the start page and finish the setup there."))
         out.append(self.heat())
         out.append(self.power_cuts())
-        out.append(item("Memory card space", f["disk_free"] >= 1, f"{f['disk_free']:.{0 if f['disk_free'] >= 10 else 1}f} GB free of {f['disk_total']} GB", "The card is nearly full. Send us these results so we can help."))
+        out.append(item("Storage used", f["disk_free"] >= 1, f"{f['disk_used']}%", "The card is nearly full. Send us these results so we can help."))
         if f["mem"] > 90:
             out.append(item("Memory", False, f"{f['mem']}% used", "Restart the board."))
         if f["power_low"]:

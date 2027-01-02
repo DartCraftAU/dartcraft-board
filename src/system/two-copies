@@ -1,0 +1,649 @@
+#!/usr/bin/env python3
+"""The two system copies on the card of a BTT Pi kit, so there is always one that worked.
+
+  two-copies status      which copy is in use, and is the spare one ready
+  two-copies log         what happened at the last starts, also the ones that failed
+  two-copies back        start the other copy, and keep using it
+  two-copies refresh     make the spare copy the same as the one in use
+  two-copies practise good | gone | page | crash      for the workshop: a pretend system update that works, one that can't start,
+                         one without a page, and a crash of the running system. Restarts the board
+
+Run by the system itself:
+  two-copies data        early at every start: the settings both copies share (Wi-Fi, Autodarts, calibration, board settings)
+  two-copies restarts    a system that can't finish starting tries again, instead of waiting for a keyboard nobody has
+  two-copies giveup      this copy can't start: the next start is the other one. Then restarts the board
+  two-copies watch       says the start was good, or goes back. Makes the spare copy when there is none
+  two-copies look | copy | download | install | verify      a system update. It only ever changes the spare copy
+
+Card: 1 start-up files of both copies (/card, its folder a or b is /boot), 2 copy a, 3 copy b, 4 shared settings (/data).
+Which copy starts is decided before any of this runs, by two-copies.cmd. Both use the same two spots on the card for it.
+"""
+import ctypes, fcntl, filecmp, glob, json, os, re, shutil, struct, subprocess, sys, time, urllib.request, zlib
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+MARK, NEW_DATA = "/etc/dartcraft/two-copies", "/etc/dartcraft/new-data"
+STATE, DATA, CARD = "/var/lib/dartcraft", "/data", "/card"
+NOTES = DATA + "/copies.json"
+RESULT = STATE + "/system-result"           # one line for the page, after a restart
+SPOTS, SIZE = (0x102000, 0x102800), 0x400   # the same numbers as in two-copies.cmd
+LOG, LOG_SIZE = 0x103000 * 512, 0x8000       # also between the parts, so a system that can't even start can write to it
+WORK = "/run/dartcraft-copies"
+OTHER, SELF = WORK + "/other", WORK + "/self"
+SHARED = (("home", "/home", 0o755), ("state", STATE, 0o755), ("wifi", "/etc/NetworkManager/system-connections", 0o700))
+REBUILD_AFTER = 360         # minutes this copy has to have worked before the broken one is replaced
+HELLO = "http://127.0.0.1/api/hello"
+# The workshop's way in, and everything that belongs to one moment, stays out of the spare copy
+LEAVE_OUT = ("/proc/*", "/sys/*", "/dev/*", "/run/*", "/tmp/*", "/var/tmp/*", "/mnt/*", "/media/*", "/data/*", "/card/*", "/lost+found",
+             "/var/cache/apt/archives/*.deb", "/var/lib/systemd/random-seed", "/root/.ssh", "/etc/dartcraft/workshop.pub",
+             "/etc/ssh/sshd_config.d/10-dartcraft-workshop.conf", "/etc/systemd/system/multi-user.target.wants/ssh.service",
+             "/etc/systemd/system/sockets.target.wants/ssh.socket", "/etc/systemd/system/sshd.service",
+             "/etc/dartcraft/new-data", "/etc/dartcraft/first-boot")
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def run(*cmd, ok=(0,), timeout=3600, **kw):
+    p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout, stdin=subprocess.DEVNULL, **kw)
+    if p.returncode not in ok:
+        raise RuntimeError(f"{' '.join(cmd[:4])}: {(p.stderr or p.stdout).strip()[-300:]}")
+    return p.stdout
+
+
+def quiet(*cmd):
+    return subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL).returncode == 0
+
+
+def write(path, text):
+    """Whole or not at all, and on the card before it takes the old one's place."""
+    with open(path + ".new", "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path + ".new", path)
+    d = os.open(os.path.dirname(path), os.O_RDONLY)
+    os.fsync(d)
+    os.close(d)
+
+
+# ---- the card
+def card():
+    """(the whole card, number of the part this system runs from)"""
+    dev = os.stat("/").st_dev
+    part = os.path.realpath(f"/sys/dev/block/{os.major(dev)}:{os.minor(dev)}")
+    return "/dev/" + os.path.basename(os.path.dirname(part)), int(open(part + "/partition").read())
+
+
+def part(n):
+    disk = card()[0]
+    return f"{disk}{'p' if disk[-1].isdigit() else ''}{n}"
+
+
+def me():
+    return {2: "a", 3: "b"}[card()[1]]
+
+
+def other():
+    return "b" if me() == "a" else "a"
+
+
+def parse(raw):
+    if len(raw) != SIZE or zlib.crc32(raw[4:]) != struct.unpack("<I", raw[:4])[0]:
+        return None
+    return dict(x.split("=", 1) for x in raw[4:].split(b"\0\0")[0].decode(errors="replace").split("\0") if "=" in x)
+
+
+def state():
+    fd = os.open(card()[0], os.O_RDONLY)
+    try:
+        for spot in SPOTS:
+            s = parse(os.pread(fd, SIZE, spot * 512))
+            if s:
+                return s
+    finally:
+        os.close(fd)
+    return {"slot": me(), "ok_" + me(): "1", "ok_" + other(): "0", "left": "5"}
+
+
+def change(**new):
+    s = {**state(), **{k: str(v) for k, v in new.items()}}
+    body = b"".join(f"{k}={v}\0".encode() for k, v in sorted(s.items()) if v != "") + b"\0"
+    raw = body.ljust(SIZE - 4, b"\0")
+    raw = struct.pack("<I", zlib.crc32(raw)) + raw
+    fd = os.open(card()[0], os.O_WRONLY | os.O_SYNC)
+    try:
+        for spot in SPOTS:      # one after the other: one of the two is always whole
+            os.pwrite(fd, raw, spot * 512)
+            os.fsync(fd)
+    finally:
+        os.close(fd)
+    return s
+
+
+def record(*a):
+    """One line about this start on the card. Nothing may depend on it."""
+    try:
+        s = state()
+        line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} up {float(open('/proc/uptime').read().split()[0]):.0f}s copy {me()} start {s.get('starts', '?')} left {s.get('left')} {s.get('why')}: {' '.join(map(str, a))}\n"
+        fd = os.open(card()[0], os.O_RDWR | os.O_SYNC)
+        try:
+            old = os.pread(fd, LOG_SIZE, LOG).rstrip(b"\0")
+            old = b"" if b"\0" in old or b" copy " not in old[:60] else old
+            new = (old + line.encode())[-LOG_SIZE:]
+            if len(old) + len(line) > LOG_SIZE:
+                new = new.split(b"\n", 1)[1]
+            os.pwrite(fd, new.ljust(LOG_SIZE, b"\0"), LOG)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except (OSError, ValueError, KeyError) as e:
+        say("not recorded:", e)
+
+
+def log():
+    fd = os.open(card()[0], os.O_RDONLY)
+    say(os.pread(fd, LOG_SIZE, LOG).rstrip(b"\0").decode(errors="replace").rstrip() or "Nothing recorded yet.")
+    os.close(fd)
+
+
+def giveup():
+    """Called instead of the real init when that is gone. Trying again can't help, so the other copy gets its turn right away."""
+    s = state()
+    if s.get("slot") == me() and s.get("ok_" + other()) == "1":
+        change(left=0)
+    record("this copy has no system to start, giving up on it")
+    os.sync()
+    ctypes.CDLL(None, use_errno=True).reboot(0x01234567)       # the orderly way: the card and the Wi-Fi are let go of first
+
+
+def notes(**new):
+    try:
+        n = json.load(open(NOTES))
+    except (OSError, ValueError):
+        n = {}
+    if new:
+        n.update(new)
+        write(NOTES, json.dumps(n))
+    return n
+
+
+def restarts(root=""):
+    """After a few of these restarts the other copy takes over. /etc/init is what the start-up looks for when the real one is gone."""
+    files = {f"/etc/systemd/system/{u}.service.d/dartcraft.conf": "[Service]\nExecStartPre=\nExecStart=\nExecStart=/bin/sh -c \"/opt/dartcraft/current/system/two-copies record; sleep 10; systemctl --force reboot\"\n"
+             for u in ("emergency", "rescue")}
+    files["/etc/init"] = "#!/bin/sh\n# DartCraft: the real init is gone. Start again, so the other system copy gets its turn\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\ntimeout -k 2 30 /opt/dartcraft/current/system/two-copies giveup\n# still here: the hard way. Never start the chip's watchdog before this: with it counting, a forced restart hangs on a BTT Pi\nsleep 5\necho b >/proc/sysrq-trigger\nsleep 60\n"
+    for path, text in files.items():
+        os.makedirs(os.path.dirname(root + path), exist_ok=True)
+        if not os.path.exists(root + path) or open(root + path).read() != text:
+            write(root + path, text)
+    os.chmod(root + "/etc/init", 0o755)
+
+
+def emergency():
+    record("the start stopped half way, trying again")
+
+
+# ---- the shared settings, before anything needs them
+def seed():
+    """A new or emptied settings part starts with what this copy was made with."""
+    for name, place, mode in SHARED:
+        os.makedirs(f"{DATA}/{name}", exist_ok=True)
+        os.makedirs(place, exist_ok=True)
+        run("rsync", "-aHAX", "--numeric-ids", place + "/", f"{DATA}/{name}/")
+        os.chmod(f"{DATA}/{name}", mode)
+    os.sync()
+
+
+def make_data(dev):
+    run("mkfs.ext4", "-q", "-F", "-L", "dartcraft-data", "-m", "1", dev)
+    run("tune2fs", "-o", "journal_data", dev)
+    run("mount", "-o", "noatime,commit=5", dev, DATA)
+    seed()
+
+
+def data():
+    os.makedirs(DATA, exist_ok=True)
+    dev = part(4)
+    if os.path.ismount(DATA):
+        return
+    if os.path.exists(NEW_DATA):            # first start from a fresh card: use all of it
+        disk = card()[0]
+        subprocess.run(["sfdisk", "-q", "--no-reread", "--no-tell-kernel", "-N", "4", disk], input=", +\n", text=True, capture_output=True)
+        quiet("partx", "-u", "--nr", "4", disk)
+        quiet("udevadm", "settle", "-t", "5")
+        make_data(dev)
+        os.remove(NEW_DATA)
+        os.sync()
+    else:
+        code = subprocess.run(["e2fsck", "-p", dev], capture_output=True).returncode
+        if code >= 4:
+            say("repairing the settings")
+            subprocess.run(["e2fsck", "-y", dev], capture_output=True)
+        if not quiet("mount", "-o", "noatime,commit=5", dev, DATA):
+            if not os.path.exists(dev):
+                raise RuntimeError("the settings part is not there")
+            say("the settings are beyond repair, starting with empty ones")
+            make_data(dev)
+    for name, place, _ in SHARED:
+        os.makedirs(f"{DATA}/{name}", exist_ok=True)
+        os.makedirs(place, exist_ok=True)
+        run("mount", "--bind", f"{DATA}/{name}", place)
+    s = state()
+    if s.get("why") in ("try", "broken", "missing"):        # those quick starts were for this, not for the setup hotspot
+        for f in ("open-hotspot", "starts"):
+            if os.path.exists(f"{STATE}/{f}"):
+                os.remove(f"{STATE}/{f}")
+
+
+# ---- making the spare copy
+def for_slot(text, slot):
+    """The table of parts for that copy: its own system and its own start-up files."""
+    disk_id = run("blkid", "-s", "PTUUID", "-o", "value", card()[0]).strip()
+    n = {"a": 2, "b": 3}[slot]
+    out = []
+    for line in text.splitlines():
+        w = line.split()
+        if len(w) >= 4 and not line.startswith("#"):
+            if w[1] == "/":
+                line = " ".join([f"PARTUUID={disk_id}-{n:02d}", *w[1:]])
+            elif w[1] == "/boot":
+                line = " ".join([f"/card/{slot}", *w[1:]])
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
+class Spare:
+    """The spare copy, open for changes. It doesn't count as a copy until it is closed without an error and has been confirmed."""
+    def __init__(self, fresh):
+        self.fresh, self.slot = fresh, other()
+        self.dev = part({"a": 2, "b": 3}[self.slot])
+
+    def __enter__(self):
+        os.makedirs(WORK, exist_ok=True)
+        self.lock = open(WORK + "/lock", "w")
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise RuntimeError("The spare copy is being made right now. Try again in 10 minutes.")
+        for d in (OTHER, SELF):
+            os.makedirs(d, exist_ok=True)
+            while os.path.ismount(d):
+                run("umount", d)
+        s = state()
+        change(**{"ok_" + self.slot: 0, "try": "" if s.get("try") == self.slot else s.get("try", "")})
+        if self.fresh:
+            run("mkfs.ext4", "-q", "-F", "-L", "rootfs", self.dev)
+        else:
+            run("e2fsck", "-p", self.dev, ok=(0, 1))
+        run("mount", "-o", "noatime", self.dev, OTHER)
+        return self
+
+    def __exit__(self, kind, *_):
+        for d in (SELF, OTHER):
+            if os.path.ismount(d):
+                run("umount", d)
+        if not kind:
+            run("e2fsck", "-fp", self.dev, ok=(0, 1))
+            run("tune2fs", "-o", "journal_data", "-e", "remount-ro", self.dev)
+            os.sync()
+        self.lock.close()
+
+    def copy(self):
+        run("mount", "--bind", "/", SELF)           # without what is mounted on top of it
+        run("nice", "-n", "19", "ionice", "-c", "3", "rsync", "-aHAXx", "--numeric-ids", *(f"--exclude={x}" for x in LEAVE_OUT), SELF + "/", OTHER + "/", ok=(0, 24))
+        write(OTHER + "/etc/fstab", for_slot(open("/etc/fstab").read(), self.slot))
+        self.start_files()
+
+    def start_files(self):
+        """Only what differs is written: normally nothing after the first time, so a pulled plug can't hurt the other copy's files."""
+        src, dst = f"{CARD}/{me()}", f"{CARD}/{self.slot}"
+        if not os.path.exists(src + "/boot.scr"):
+            raise RuntimeError("the start-up files of this copy can't be read")
+        todo = []
+        for root, _, names in os.walk(src):
+            for n in names:
+                p = os.path.join(root, n)
+                q = dst + p[len(src):]
+                if n == "armbianEnv.txt":
+                    disk_id = run("blkid", "-s", "PTUUID", "-o", "value", card()[0]).strip()
+                    want = re.sub(r"(?m)^rootdev=.*$", f"rootdev=PARTUUID={disk_id}-{dict(a=2, b=3)[self.slot]:02d}", open(p).read())
+                    if not os.path.exists(q) or open(q).read() != want:
+                        todo.append((q, want, None))
+                elif not (os.path.exists(q) and filecmp.cmp(p, q, shallow=False)):
+                    todo.append((q, None, p))
+        if not todo:
+            return
+        todo.sort(key=lambda t: t[0] == dst + "/boot.scr")      # last: without it these files don't count
+        run("mount", "-o", "remount,rw", CARD)
+        try:
+            for q, text, p in todo:
+                os.makedirs(os.path.dirname(q), exist_ok=True)
+                if p:
+                    shutil.copyfile(p, q)
+                else:
+                    with open(q, "w") as f:
+                        f.write(text)
+                fd = os.open(q, os.O_RDONLY)
+                os.fsync(fd)
+                os.close(fd)
+                os.posix_fadvise(f := os.open(q, os.O_RDONLY), 0, 0, os.POSIX_FADV_DONTNEED)
+                os.close(f)
+                if p and not filecmp.cmp(p, q, shallow=False):
+                    raise RuntimeError("the start-up files could not be copied")
+            os.sync()
+        finally:
+            run("mount", "-o", "remount,ro", CARD)
+
+    def inside(self, *cmd):
+        """Run something in the spare copy, on its own: nothing in it can start, or touch the running system."""
+        script = r'''set -e; R=$1; shift
+mount --bind "$R" "$R"; mount -t proc proc "$R/proc"; mount --rbind /sys "$R/sys"; mount --rbind /dev "$R/dev"; mount -t tmpfs tmpfs "$R/run"; mount -t tmpfs tmpfs "$R/tmp"
+mkdir -p "$R/run/dartcraft"; dns=$(readlink -f /etc/resolv.conf); mkdir -p "$R$(dirname "$dns")"; [ -e "$R$dns" ] || touch "$R$dns"; mount --bind "$dns" "$R$dns"
+exec chroot "$R" /usr/bin/env "$@"'''
+        policy = OTHER + "/usr/sbin/policy-rc.d"
+        with open(policy, "w") as f:
+            f.write("#!/bin/sh\nexit 101\n")
+        os.chmod(policy, 0o755)
+        try:
+            p = subprocess.Popen(["unshare", "-m", "-p", "-f", "--kill-child", "sh", "-c", script, "sh", OTHER, "DC_STATE=/run/dartcraft", *cmd],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+            for line in p.stdout:
+                say(line.rstrip())
+            return p.wait()
+        finally:
+            os.remove(policy)
+
+
+def refresh():
+    say("Making the spare copy")
+    t = time.monotonic()
+    with Spare(fresh=True) as s:
+        s.copy()
+    change(**{"ok_" + s.slot: 1})
+    notes(made=time.time(), minutes=0, rebuild="")
+    say(f"The spare copy is ready ({(time.monotonic() - t) / 60:.0f} min)")
+
+
+# ---- a system update, step by step. The page runs these one after the other
+COUNT = STATE + "/system-update-count"
+
+
+def nothing():
+    try:
+        return open(COUNT).read().strip() == "0"
+    except OSError:
+        return False
+
+
+def upgrades(out):
+    """How many parts apt would update, from what it prints."""
+    m = re.search(r"^(\d+) upgraded", out, re.M) or re.search(r"Upgrading: (\d+)", out)
+    return int(m.group(1)) if m else None
+
+
+def look():
+    tool = HERE + "/system-update"
+    for step in ("check", "look"):
+        p = subprocess.run([tool, step], capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)
+        if p.returncode:
+            say(p.stdout.strip()[-500:])
+            return 1
+    out = run("apt-get", "-s", "upgrade", env={**os.environ, "LC_ALL": "C.UTF-8"})
+    n = upgrades(out)
+    write(COUNT, "1" if n is None else str(n))
+    return 0
+
+
+def copy():
+    if nothing():
+        return 0
+    with Spare(fresh=True) as s:
+        s.copy()
+    return 0
+
+
+def in_spare(step):
+    if nothing():
+        return 0
+    with Spare(fresh=False) as s:
+        count = s.inside("sh", "-c", f"cp /opt/dartcraft/current/system/system-update /run/u; echo {open(COUNT).read().strip()} >/run/dartcraft/system-update-count; "
+                         f"bash /run/u {step}")
+        if count:
+            return 1
+        if step == "verify":
+            left = upgrades(run("chroot", OTHER, "apt-get", "-s", "upgrade", env={**os.environ, "LC_ALL": "C.UTF-8"}))
+            if left != 0:
+                raise RuntimeError("Not every update went in, so nothing was changed. Please try again later.")
+            s.start_files()
+    if step == "verify":
+        trial(s.slot)
+        say(open(COUNT).read().strip(), "upgraded")
+    return 0
+
+
+def trial(slot):
+    """The next start tries that copy once."""
+    share()
+    write(STATE + "/system-trial", json.dumps(working()))
+    change(**{"try": slot})
+
+
+def practise(kind):
+    """Everything a real update does, except that the packages stay the same. The copy in use is never touched."""
+    if kind == "crash":
+        say("Crashing the system now. It should be back by itself in about 2 minutes")
+        record("practice: crash")
+        os.sync()
+        time.sleep(3)
+        with open("/proc/sysrq-trigger", "w") as f:
+            f.write("c")
+        return
+    if kind not in ("good", "gone", "page"):
+        sys.exit("Which one: good, gone, page or crash?")
+    say("Copying the system to the spare. This takes a few minutes")
+    with Spare(fresh=True) as s:
+        s.copy()
+        if kind == "gone":
+            os.rename(OTHER + "/usr/lib/systemd/systemd", OTHER + "/usr/lib/systemd/off")
+        elif kind == "page":
+            unit = OTHER + "/etc/systemd/system/dartcraft-board.service"
+            os.remove(unit)
+            os.symlink("/dev/null", unit)
+    trial(s.slot)
+    record("practice update:", kind)
+    say("Restarting. " + ("It should stay on the updated copy" if kind == "good" else "It should come back on this copy by itself") + ". Don't touch the power")
+    time.sleep(3)
+    run("systemctl", "reboot")
+
+
+# ---- does this copy work?
+def hello():
+    try:
+        return json.loads(urllib.request.urlopen(HELLO, timeout=5).read())
+    except (OSError, ValueError):
+        return {}
+
+
+def working():
+    """What works right now, to compare an updated copy with."""
+    try:
+        autodarts = urllib.request.urlopen("http://127.0.0.1:3180/api/system", timeout=5).status == 200
+    except OSError:
+        autodarts = False
+    cams = {os.path.realpath(d + "/device").rsplit(":", 1)[0] for d in glob.glob("/sys/class/video4linux/video*")}
+    return {"cameras": len([c for c in cams if "/usb" in c]), "network": hello().get("mode") == "online", "autodarts": autodarts}
+
+
+def missing(want):
+    have = working()
+    return [n for n, k in (("the cameras", "cameras"), ("the Wi-Fi", "network"), ("Autodarts", "autodarts")) if int(have[k]) < int(want.get(k, 0))]
+
+
+def result(text):
+    write(RESULT, text)
+
+
+def page_answers(seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if hello().get("version"):
+            return True
+        time.sleep(3)
+    return False
+
+
+def confirm():
+    """One verdict per start. Switching off at the wall is normal, so for the copy in use an answering page is enough, whatever
+    the Wi-Fi, cameras or Autodarts do. Only a just updated copy has to bring all of those back."""
+    s, trial = state(), STATE + "/system-trial"
+    first = not os.path.exists(WORK + "/confirmed")
+    os.makedirs(WORK, exist_ok=True)
+    if not first:
+        return
+    answers = page_answers(300)
+    record("the page answers" if answers else "the page does not answer")
+    if s.get("why") == "try" and s.get("now") == me() and s.get("slot") != me():
+        try:
+            want = json.load(open(trial))
+        except (OSError, ValueError):
+            want = {}
+        good, gone, end = 0, ["the setup page"], time.monotonic() + 480
+        while answers and time.monotonic() < end and good < 6:
+            gone = missing(want) if hello().get("version") else ["the setup page"]
+            good = 0 if gone else good + 1          # half a minute without a gap
+            time.sleep(5)
+        if good >= 6:
+            change(**{"slot": me(), "ok_" + me(): 1, "left": 5, "why": "updated"})
+            notes(minutes=0, rebuild="")
+            result("The system is updated, and everything works.")
+            say("the updated copy works, keeping it")
+        else:
+            result(f"The update did not work well on this board ({', '.join(gone)} did not come back), so it went back to the system before. Nothing is lost.")
+            say("going back:", gone)
+            os.sync()
+            run("systemctl", "reboot")
+            time.sleep(600)
+        if os.path.exists(trial):
+            os.remove(trial)
+    elif answers:
+        if os.path.exists(trial) and s.get("try", "") == "":    # the updated copy never got as far as a verdict
+            os.remove(trial)
+            if not os.path.exists(RESULT):
+                result("The updated system did not finish starting, so the board went back to the one before. Nothing is lost. You can try the update again.")
+        if s.get("why") in ("broken", "missing"):
+            say("the other copy did not start, using this one")
+            notes(rebuild=other(), minutes=0)
+            blame()
+        change(slot=me(), left=5)
+        say("this copy works")
+    else:
+        say("the setup page does not answer")
+        if s.get("ok_" + other()) == "1" and s.get("why") != "broken":
+            change(left=0 if s.get("left") in ("0", "1") else 1)
+            run("systemctl", "reboot")
+            time.sleep(600)
+    open(WORK + "/confirmed", "w").close()
+
+
+def blame():
+    """Don't install by itself again the DartCraft version the broken copy was on, when that is another one than here."""
+    try:
+        os.makedirs(OTHER, exist_ok=True)
+        run("mount", "-o", "ro,noload", part({"a": 2, "b": 3}[other()]), OTHER)
+        try:
+            bad = open(f"{OTHER}/opt/dartcraft/releases/{os.path.basename(os.readlink(OTHER + '/opt/dartcraft/current'))}/VERSION").read().strip()
+        finally:
+            run("umount", OTHER)
+        if bad != open(os.path.dirname(HERE) + "/VERSION").read().strip():
+            path = STATE + "/update.json"
+            try:
+                u = json.load(open(path))
+            except (OSError, ValueError):
+                u = {}
+            write(path, json.dumps({**u, "failed_version": bad}))
+    except (OSError, RuntimeError) as e:
+        say("other copy:", e)
+
+
+def share():
+    """Small settings that live in the system itself: take them along to the copy that is used next."""
+    n = notes()
+    here = {"tz": os.path.realpath("/etc/localtime").partition("zoneinfo/")[2], "auto": quiet("systemctl", "is-enabled", "-q", "dartcraft-autodarts-update.timer")}
+    if n.get("last") not in (None, me()) and n.get("shared"):
+        was = n["shared"]
+        if was.get("tz") and was["tz"] != here["tz"]:
+            quiet("timedatectl", "set-timezone", was["tz"])
+        if was.get("auto") != here["auto"]:
+            quiet("systemctl", "enable" if was.get("auto") else "disable", "--now", "dartcraft-autodarts-update.timer")
+        here = was
+    if n.get("last") != me() or n.get("shared") != here:
+        notes(last=me(), shared=here)
+
+
+def watch():
+    share()
+    confirm()
+    wait = 0
+    while True:
+        s, n = state(), notes()
+        if s.get("try", "") == "" and s.get("slot") == me():
+            never = not n.get("made") and s.get("ok_" + other()) != "1"
+            due = s.get("ok_" + other()) != "1" or (n.get("rebuild") == other() and n.get("minutes", 0) >= REBUILD_AFTER)
+            # a new card: right away. Later: when nobody is playing
+            if due and time.monotonic() >= wait and (never or hello().get("busy") is False):
+                try:
+                    refresh()
+                except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+                    say("the spare copy was not made:", e)
+                    wait = time.monotonic() + 3600
+        time.sleep(600)
+        share()
+        n = notes()
+        if n.get("rebuild"):
+            notes(minutes=n.get("minutes", 0) + 10)
+
+
+def status():
+    s = state()
+    broken = notes().get("rebuild") == other()        # it may still be tried when this one fails too, but it is no spare to count on
+    return {"copy": me(), "why": s.get("why", ""), "spare": s.get("ok_" + other()) == "1" and not broken, "repair": broken, "waiting": s.get("try", "") != "", "left": int(s.get("left", 0) or 0)}
+
+
+def main():
+    if sys.argv[1:2] == ["restarts"] and len(sys.argv) < 4:
+        return restarts(*sys.argv[2:]) or 0
+    practice = sys.argv[1:2] == ["practise"] and len(sys.argv) == 3
+    what = sys.argv[1] if len(sys.argv) == 2 or practice else ""
+    if what == "record":
+        what = "emergency"
+    if what not in (*["practise"] * practice, "status", "log", "giveup", "emergency", "back", "refresh", "data", "watch", "look", "copy", "download", "install", "verify"):
+        sys.exit(__doc__)
+    if not os.path.exists(MARK):
+        sys.exit("This card holds one system copy.")
+    if os.geteuid():
+        sys.exit("Run it with sudo.")
+    if what == "status":
+        say(json.dumps(status()))
+    elif what == "back":
+        if state().get("ok_" + other()) != "1":
+            sys.exit("There is no spare copy to start.")
+        share()
+        change(slot=other(), left=5, **{"try": ""})
+        say("Restarting on the other copy")
+        run("systemctl", "reboot")
+    elif what == "practise":
+        practise(sys.argv[2])
+    elif what in ("download", "install", "verify"):
+        return in_spare(what)
+    else:
+        return globals()[what]() or 0
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+        say(e)
+        sys.exit(1)

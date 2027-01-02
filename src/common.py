@@ -7,6 +7,7 @@ STATE = os.environ.get("DC_STATE", "/var/lib/dartcraft")
 PRODUCT = "DartCraft Orbit"      # the product's name. The page, the home screen app and new boards all take it from here
 SUPPORT = "support@dartcraft.com.au"     # where "Send to DartCraft" goes
 CAMERAS = 4                     # in every kit
+THERMAL = os.environ.get("DC_THERMAL", "/sys/class/thermal")
 SPEED = float(os.environ.get("DC_SPEED", "1"))          # tests only: shortens every wait
 
 DEFAULTS = {
@@ -32,8 +33,19 @@ def load_conf():
 CFG = load_conf()
 
 
+listeners = []                  # record.py keeps what is said here on the card
+
+
 def log(*a):
     print(*a, flush=True)
+    for hear in listeners:
+        hear(" ".join(map(str, a)))
+
+
+def clean(text):
+    """Without passwords, keys and tokens."""
+    text = re.sub(r"(?i)\b(psk|password|api[_-]?key|token|secret)(\"?\s*[:=]\s*\"?)[^\s\",]+", r"\1\2***", text)
+    return re.sub(r"\b[A-Za-z0-9_\-]{12,}\.[A-Za-z0-9_\-]{12,}\.[A-Za-z0-9_\-]{12,}\b", "***", text)
 
 
 def nap(seconds):

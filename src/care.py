@@ -2,15 +2,17 @@
 import fcntl, glob, os, pwd, re, shutil, struct, subprocess, threading, time
 
 import darts
-from common import CFG, HERE, PRODUCT, STATE, hide, log, nap, read, read_json, run, write_json
+from common import CFG, HERE, PRODUCT, STATE, THERMAL, clean, hide, log, nap, read, read_json, run, write_json
 
 INSTALLER = "https://autodarts.sh"
 UPDATER = os.path.join(HERE, "system", "dartcraft-update")
 BETA = os.path.join(STATE, "beta")                  # there when beta versions are switched on
-THERMAL = os.environ.get("DC_THERMAL", "/sys/class/thermal")
 NO_AUTO = os.path.join(STATE, "no-auto-update")     # there when the owner switched automatic board updates off
 SYSTEM_UPDATE = os.path.join(HERE, "system", "system-update")
 AUTODARTS_UPDATE = os.path.join(HERE, "system", "autodarts-update")
+TWO_COPIES = os.path.join(HERE, "system", "two-copies")
+HAS_TWO = os.path.exists("/etc/dartcraft/two-copies")       # a BTT Pi kit: the card holds a spare copy of the system
+SYSTEM_RESULT = os.path.join(STATE, "system-result")        # how a system update went, known only after the restart
 
 
 def account():
@@ -112,9 +114,17 @@ class Care:
         self.net, self.job = network, Job()
         self.version, self.version_at, self.looked = "", 0.0, 0
         self._slow, self._slow_at = {}, 0.0
+        self.recorder = self.internet = None        # set by board.py
+        self.after_restart()
+
+    def after_restart(self):
+        text = read(SYSTEM_RESULT).strip()
+        if text and not self.job.running and self.job.result != text:
+            self.job.name, self.job.result, self.job.restart = "System update", text, False
 
     # ---- facts for the settings page
     def facts(self):
+        self.after_restart()
         if time.monotonic() - self._slow_at > 20 or not self._slow:
             mem = {k: int(v.split()[0]) for k, v in (l.split(":", 1) for l in read("/proc/meminfo").splitlines() if ":" in l)}
             disk = shutil.disk_usage("/data" if os.path.ismount("/data") else "/")     # a card with a spare copy keeps its free space there
@@ -127,7 +137,7 @@ class Care:
                 "temp": self.temperature(),
                 "mem": round(100 * (1 - mem.get("MemAvailable", 0) / max(1, mem.get("MemTotal", 1)))),
                 "disk_free": round(disk.free / 1e9, 1),
-                "disk_total": round(disk.total / 1e9),
+                "disk_used": max(1, round(100 * disk.used / max(1, disk.used + disk.free))),     # percent: sizes confuse on a card with a spare copy
                 "power_low": self.power_low(),
                 "tz": os.path.realpath("/etc/localtime").partition("zoneinfo/")[2],
                 "saved": self.net.saved(),
@@ -135,7 +145,7 @@ class Care:
             self._slow_at = time.monotonic()
         return {**self._slow, "update": self.update_state(), "can_update": bool(CFG["update_url"]),
                 "auto_board": not os.path.exists(NO_AUTO), "autodarts_previous": read(os.path.join(STATE, "autodarts-previous")).strip(),
-                "autodarts_skipped": read(os.path.join(STATE, "autodarts-skip")).strip(), "auto_sleep": darts.auto_sleep(), "beta": os.path.exists(BETA), "job": self.job.view()}
+                "autodarts_skipped": read(os.path.join(STATE, "autodarts-skip")).strip(), "auto_sleep": darts.auto_sleep(), "beta": os.path.exists(BETA), "spare": HAS_TWO, "job": self.job.view(), "detail": self.recorder.view() if self.recorder else None}
 
     def update_state(self):
         """Newer DartCraft software? Someone opening the page is also a reason to look, at most every 6 hours."""
@@ -183,20 +193,24 @@ class Care:
         m = re.search(r"0x([0-9a-fA-F]+)", run("vcgencmd", "get_throttled")[1])
         return bool(m and int(m.group(1), 16) & 0x10001)
 
+    @staticmethod
+    def uid():
+        return account().pw_uid if account() else 0
+
     def report(self):
         """One text file a customer can send for help. No passwords and no account keys."""
-        uid = str(account().pw_uid) if account() else "0"
+        uid = str(self.uid())
         parts = [("Board", f"{PRODUCT}  {CFG['hostname']}  software {read(HERE + '/VERSION').strip()}  Autodarts {self.version}\n"
                            f"{run('uptime')[1]}"),
                  ("Network", run("nmcli", "-f", "DEVICE,TYPE,STATE", "device")[1]),
                  ("USB", run("lsusb")[1]),
+                 *([("System copies", run(TWO_COPIES, "status", timeout=20)[1] + "\n" + run(TWO_COPIES, "log", timeout=20)[1])] if HAS_TWO else []),
                  ("DartCraft", run("journalctl", "-u", "dartcraft-board", "-n", "300", "--no-pager", "-o", "short")[1]),
-                 ("Updates", run("journalctl", "-u", "dartcraft-autodarts-update", "-u", "dartcraft-update", "-n", "100", "--no-pager")[1]),
+                 ("Updates", run("journalctl", "-u", "dartcraft-autodarts-update", "-u", "dartcraft-update", "-u", "dartcraft-copies", "-u", "dartcraft-data", "-n", "100", "--no-pager")[1]),
                  ("Autodarts", run("journalctl", "_UID=" + uid, "_SYSTEMD_USER_UNIT=autodarts.service", "-n", "300", "--no-pager")[1]),
                  ("Warnings", run("journalctl", "-b", "-p", "warning", "-n", "150", "--no-pager")[1])]
         text = "\n".join(f"===== {t} =====\n{b.strip()}\n" for t, b in parts)
-        text = re.sub(r"(?i)\b(psk|password|api[_-]?key|token|secret)(\"?\s*[:=]\s*\"?)[^\s\",]+", r"\1\2***", text)
-        return hide(re.sub(r"\b[A-Za-z0-9_\-]{12,}\.[A-Za-z0-9_\-]{12,}\.[A-Za-z0-9_\-]{12,}\b", "***", text))
+        return hide(clean(text + ("\n" + self.recorder.text() if self.recorder else "")))
 
     # ---- clock: these boards have no battery, and a wrong clock breaks the Autodarts sign-in
     def phone_clock(self, epoch_ms, tz):
@@ -232,7 +246,9 @@ class Care:
             return self.job.start("Autodarts update", [(f"Going back to version {to}", [AUTODARTS_UPDATE, "--back"])], self.autodarts_summary), ""
         if what == "job-clear":
             if not self.job.running:
-                self.job.name = ""
+                self.job.name = self.job.result = ""
+                if os.path.exists(SYSTEM_RESULT):
+                    os.remove(SYSTEM_RESULT)
             return True, ""
         if what == "auto":
             on = bool(body.get("on"))
@@ -257,6 +273,9 @@ class Care:
             elif os.path.exists(NO_AUTO):
                 os.remove(NO_AUTO)
             return True, ""
+        if what == "detail":
+            (self.recorder.start if body.get("on") else self.recorder.stop)()
+            return True, ""
         if what == "auto-sleep":
             minutes = body.get("minutes")
             if type(minutes) is not int or minutes and minutes not in darts.SLEEP_CHOICES:
@@ -271,6 +290,12 @@ class Care:
         if what == "system-update":
             if self.power_low():
                 return False, "The power supply is too weak for this. Use the one that came with your kit."
+            if os.path.exists(SYSTEM_RESULT):
+                os.remove(SYSTEM_RESULT)
+            if HAS_TWO:         # all of it happens in the spare copy, which has to prove itself after the restart
+                return self.job.start("System update", [(label, [TWO_COPIES, step]) for label, step in (
+                    ("Looking for updates", "look"), ("Copying the system", "copy"), ("Downloading", "download"),
+                    ("Installing updates", "install"), ("Checking them", "verify"))], system_summary), ""
             return self.job.start("System update", [(label, [SYSTEM_UPDATE, step]) for label, step in (
                 ("Checking the board", "check"), ("Looking for updates", "look"), ("Downloading", "download"),
                 ("Installing updates. Leave the power on", "install"), ("Checking it all still works", "verify"))], system_summary), ""
@@ -313,10 +338,13 @@ class Care:
             for f in (".local/bin/autodarts", ".local/bin/ad", ".config/systemd/user/autodarts.service"):
                 if os.path.lexists(os.path.join(u.pw_dir, f)):
                     os.remove(os.path.join(u.pw_dir, f))
+        if self.recorder:
+            self.recorder.forget()
         for s in self.net.saved():
             run("nmcli", "connection", "delete", s["uuid"])
         for f in ("cameras.json", "kit.json", "no-auto-update", "no-auto-sleep", "auto-sleep.json", "beta", "button-light.json", "first-update", "autodarts-installing",
-                  "autodarts-previous", "autodarts-skip", "autodarts-update-pending", "autodarts-update-looked"):
+                  "autodarts-previous", "autodarts-skip", "autodarts-update-pending", "autodarts-update-looked",
+                  "system-result", "system-trial", "system-update-count"):
             if os.path.exists(os.path.join(STATE, f)):
                 os.remove(os.path.join(STATE, f))
         run("systemctl", "disable", "ssh.service", "ssh.socket")
@@ -350,9 +378,11 @@ def finish_update():
         log("system update repaired" if run(SYSTEM_UPDATE, "repair", timeout=1800)[0] == 0 else "system update still not finished")
 
 
-def tidy_card():
+def tidy_card(place="/"):
     CHECKPOINT = 0x4004662B     # EXT4_IOC_CHECKPOINT
-    dev = os.stat("/").st_dev
+    if place == "/" and os.path.ismount("/data"):
+        threading.Thread(target=tidy_card, args=("/data",), daemon=True).start()
+    dev = os.stat(place).st_dev
     name = os.path.basename(os.path.realpath(f"/sys/dev/block/{os.major(dev)}:{os.minor(dev)}"))
     info, seen = f"/proc/fs/jbd2/{name}-8/info", None
     while os.path.exists(info):
@@ -360,7 +390,7 @@ def tidy_card():
         count = read(info).split(" ")[0]
         if count != seen:
             try:
-                fd = os.open("/", os.O_RDONLY)
+                fd = os.open(place, os.O_RDONLY)
                 try:
                     fcntl.ioctl(fd, CHECKPOINT, struct.pack("I", 0))
                 finally:

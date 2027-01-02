@@ -1,0 +1,16 @@
+[Unit]
+Description=DartCraft: the settings both system copies share
+ConditionPathExists=/etc/dartcraft/two-copies
+DefaultDependencies=no
+After=systemd-remount-fs.service
+Before=local-fs.target dartcraft-firstboot.service dartcraft-three-times.service
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/dartcraft/current/system/two-copies data
+TimeoutStartSec=10min
+
+[Install]
+WantedBy=local-fs.target

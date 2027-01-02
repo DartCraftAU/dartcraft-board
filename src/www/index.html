@@ -313,7 +313,7 @@ function homeView(){
   if(S.setup)return installView(S.setup);
   if(!d.running)return wait('Starting up','This can take 2 minutes after the power goes on.');
   if(d.busy&&!d.board&&d.signed_in)return linking(d);
-  if(d.young&&d.board&&(!d.signed_in||!c||c.plugged<3))return wait('Starting up','Your board is getting ready.');
+  if(d.settling&&!d.busy||d.young&&d.board&&(!d.signed_in||!c||c.plugged<3))return wait('Starting up','Your board is getting ready.');
   if(d.busy&&(d.signed_in&&d.board))return wait(esc(d.busy),'This can take a minute or two.');
   if(!d.signed_in){
     if(!d.login.active&&Date.now()-signAsked>9000){signAsked=Date.now();post('/api/signin').catch(()=>{})}
@@ -327,14 +327,18 @@ function homeView(){
   if(!d.board){
     if(!d.claimable||!d.claimable.length&&d.can_create&&!d.error)return linking(d);
     scene='wifi';
-    return `${steps(3)}<h1>Is this a new board?</h1>${errBox(d.error)}
-    ${d.can_create?'<p class="dim">Your account already has a board. If this is a new setup, choose new.</p><button class="b" data-new>Yes, it\u2019s new</button>':d.hint?`<p>${esc(d.hint)}</p>`:''}
-    ${d.claimable.length?`<h2 style="margin-top:22px">Or replace one you already have</h2><p class="dim" style="margin-bottom:12px">It stops working on the old computer.</p><ul class="list">${d.claimable.map((x,i)=>`<li><button class="row" data-claim="${i}"><span>${esc(x.name)}</span>${GO}</button></li>`).join('')}</ul>`:''}`}
+    const mine=d.claimable,one=mine.length===1,fresh=d.can_create?`<button class="b alt" data-new>${mine.length?'No, add a new board':'Add my board'}</button>`:'';
+    if(!mine.length)return `${steps(3)}<h1>Add your board</h1>${errBox(d.error)}${d.can_create?fresh.replace('b alt','b'):`<p class="dim">${esc(d.hint||'Autodarts can\u2019t add another board to your account.')}</p><a class="b alt" href="${esc(S.help)}" target="_blank" rel="noopener">Get help</a>`}`;
+    return `${steps(3)}<h1>${one?'Is this your board?':'Which board is this?'}</h1>${errBox(d.error)}<p class="dim">Your account already has ${one?'a board':'these boards'}. If you\u2019re using a replacement memory card or unit, choose ${one?'it':'yours'} to carry on with it.</p>
+    ${one?`<button class="b" data-claim="0">Use my board: ${esc(mine[0].name)}</button>`:`<ul class="list" style="margin-bottom:12px">${mine.map((x,i)=>`<li><button class="row" data-claim="${i}"><span>${esc(x.name)}</span>${GO}</button></li>`).join('')}</ul>`}
+    ${fresh}<p class="dim small" style="margin:12px 0 0">A board only works on one unit at a time. If yours is still in use on another unit, ${d.can_create?'add a new one instead':'it stops working there'}.</p>`}
+  if(d.blocked==='taken'){scene='lost';return `<h1>Your board is in use somewhere else</h1>${errBox(d.error)}<p class="dim">Another unit, or another memory card, is using your board on your Autodarts account. You can move it back here. It then stops working on the other one.</p><button class="b" data-take>Use it here</button><a class="b alt" href="${esc(S.help)}" target="_blank" rel="noopener">Get help</a>`}
+  if(d.blocked==='noConnection'){scene='lost';return `<h1>Autodarts isn\u2019t connected</h1><p class="dim">${S.internet===false?'The board can\u2019t reach the internet. Check that your router is online.':'Your board is online, but it can\u2019t reach your Autodarts account.'} This page moves on by itself when it\u2019s back.</p><button class="b" data-do="autodarts-restart">Restart Autodarts</button><a class="b alt" href="${esc(S.help)}" target="_blank" rel="noopener">Get help</a>`}
   if(c&&c.gone&&d.calibrated&&view!=='calibrate'){
     scene='plug';
     return `<h1>${c.gone>1?`${c.gone} cameras`:'A camera'} came unplugged</h1><p class="dim">${c.count} of ${c.count+c.gone} cameras are connected. Push each camera cable firmly into the board. This page moves on by itself.</p>
     <button class="b" data-look>Check again</button>${c.count>2?`<a class="b alt" href="${esc(S.play)}" target="_blank" rel="noopener">Play anyway</a>`:`<a class="b alt" href="${esc(S.help)}" target="_blank" rel="noopener">Get help</a>`}`}
-  if(c&&c.plugged>=3&&c.count<3&&!S.note)return steps(4)+wait('Setting up your cameras','This takes about a minute.');
+  if(c&&c.plugged>=3&&(c.count<3||d.checking)&&!S.note)return steps(4)+wait('Setting up your cameras','This takes about a minute.');
   if(!c||c.count<3||!d.calibrated&&c.plugged<N){const p=c?.plugged||0;scene='plug';return `${steps(4)}<h1>${!p?'No cameras found':p<N?`Only ${p} of ${N} cameras found`:'Check your cameras'}</h1><p class="dim">Push each camera cable firmly into the board. This page moves on by itself when they\u2019re found.</p>${S.note?`<p>${esc(S.note)}</p>`:''}<button class="b" data-post="/api/cameras">Check again</button>${p===3?`<a class="b alt" href="${esc(S.help)}" target="_blank" rel="noopener">Get help</a>`:''}`}
   if(S.note&&!d.calibrated){scene='plug';return `${steps(4)}<h1>Check your cameras</h1>${errBox(S.note)}<button class="b" data-post="/api/cameras">Check again</button><a class="b alt" target="_blank" href="${camPage()}">See the camera pictures</a>`}
   if(!d.calibrated||view==='calibrate'){scene='aim';return `${view==='calibrate'?'':steps(5)}<h1>Line up the cameras</h1>${errBox(d.error)}<p class="dim">It takes about a minute.</p><ol class="list num end"><li>Take every dart out of the board</li><li>Check that the light ring is on</li><li>Stand clear</li></ol><button class="b" data-cal>Calibrate</button>${view==='calibrate'?'<button class="b alt" data-go="home">Cancel</button>':''}`}
@@ -389,9 +393,10 @@ function settingsView(){
   if(view==='set-check')return checkView();
   if(view==='set-help')return sub('Help',`${canAdd()?'<div class="card"><h2>Add to home screen</h2><p class="dim">Open this page like an app, without typing the address.</p><div class="acts"><button class="b alt sm" data-add>Show me how</button></div></div>':''}<div class="card"><h2>Something not working?</h2><p class="dim">Check your board to find out what\u2019s wrong, or try a restart.</p><div class="acts"><button class="b sm" data-go="set-check">Check my board</button><button class="b alt sm" data-do="restart">Restart</button></div></div>
   <div class="card"><h2>Still stuck?</h2><p class="dim">Download the report and send it to us. It has no passwords in it.</p><div class="acts"><a class="b sm" target="_blank" rel="noopener" href="${esc(S.help)}">Get help</a><a class="b alt sm" href="/report">Download report</a></div></div>`);
-  if(view==='set-more')return sub('More',`<div class="card"><h2>About this board</h2><dl class="about">${S.links.map(l=>`<dt>IP address${S.links.length>1?l.type==='wifi'?' (Wi-Fi)':' (cable)':''}</dt><dd>${esc(l.ip||'Not known yet')}</dd>`).join('')}<dt>Web address</dt><dd><a href="http://${esc(S.host)}">http://${esc(S.host)}</a></dd><dt>Unit</dt><dd>${esc(S.id)}</dd><dt>Version</dt><dd>${vname(S.version)}</dd><dt>Temperature</dt><dd>${f.temp}\u00b0C</dd><dt>Memory used</dt><dd>${f.mem}%</dd><dt>Memory card</dt><dd>${f.disk_free<10?f.disk_free:Math.round(f.disk_free)} GB free of ${f.disk_total} GB</dd><dt>Time zone</dt><dd>${esc(f.tz)}</dd></dl></div>
+  if(view==='set-more')return sub('More',`<div class="card"><h2>About this board</h2><dl class="about">${S.links.map(l=>`<dt>IP address${S.links.length>1?l.type==='wifi'?' (Wi-Fi)':' (cable)':''}</dt><dd>${esc(l.ip||'Not known yet')}</dd>`).join('')}<dt>Web address</dt><dd><a href="http://${esc(S.host)}">http://${esc(S.host)}</a></dd><dt>Unit</dt><dd>${esc(S.id)}</dd><dt>Version</dt><dd>${vname(S.version)}</dd><dt>Temperature</dt><dd>${f.temp}\u00b0C</dd><dt>Memory used</dt><dd>${f.mem}%</dd><dt>Storage used</dt><dd>${f.disk_used}%</dd><dt>Time zone</dt><dd>${esc(f.tz)}</dd></dl></div>
   <div class="card">${f.can_update?toggle('beta',f.beta,'Beta versions','Get new versions early, before they\u2019re finished. They can have problems.'):''}${toggle('ssh',f.ssh,'Remote login (SSH)','Only turn it on if we ask you to.')}</div>
-  <div class="card"><h2>System update</h2><p class="dim">This only runs when you press the button. If everything works, you can leave it alone. A system update can\u2019t be undone, and in rare cases it can stop something from working.</p>${status('System update')||`<div class="acts"><button class="b alt sm" data-do="system-update" ${j.running?'disabled':''}>Update system</button></div>`}</div>
+  ${f.detail?`<div class="card">${toggle('detail',f.detail.on,'Detailed logging',f.detail.on?`On for another ${f.detail.left} minute${f.detail.left===1?'':'s'}. Play until the problem happens, then come back and turn this off.`:'Only turn it on if we ask you to. It turns itself off after an hour.')}${f.detail.kept?`<p class="dim" style="margin:14px 0 16px">Your log is ready. Save it, then email it to <a href="mailto:${esc(S.support)}">${esc(S.support)}</a>. It has no passwords in it.</p><div class="acts"><a class="b sm" href="/report">Save the log</a></div>`:''}</div>`:''}
+  <div class="card"><h2>System update</h2><p class="dim">This only runs when you press the button. If everything works, you can leave it alone. ${f.spare?'If the cameras, Wi-Fi or Autodarts don\u2019t come back afterwards, the board goes back to how it was by itself.':'A system update can\u2019t be undone, and in rare cases it can stop something from working.'}</p>${status('System update')||`<div class="acts"><button class="b alt sm" data-do="system-update" ${j.running?'disabled':''}>Update system</button></div>`}</div>
   <div class="card"><h2>Factory reset</h2><p class="dim">Clears the Wi-Fi, account, calibration and Autodarts. Use this if you sell the kit or give it away.</p><div class="acts"><button class="b red sm" data-do="reset">Factory reset</button></div></div>`);
   const state=S.power?.asleep?'Asleep':!d.running?'Starting up':c?.gone?'A camera is unplugged':c&&c.count<3?'Cameras need checking':f.power_low?'Power supply is too weak':!d.calibrated?'Needs calibrating':'Working normally';
   const jobs=n=>j.name===n?j.running?'Updating':'Finished':'';
@@ -402,6 +407,7 @@ function settingsView(){
 }
 const DOING={'system-update':'Starting','autodarts-update':'Starting','autodarts-back':'Starting','autodarts-restart':'Restarting','job-clear':'OK',restart:'Restarting',off:'Turning off',reset:'Resetting'};
 const ASK={
+  'system-update-spare':{t:'Update the system?',p:'Your settings and calibration are kept. If the cameras, Wi-Fi or Autodarts don\u2019t come back afterwards, the board goes back to how it was by itself. It can take 30 minutes or more, then you restart the board to finish. Please don\u2019t unplug it before then. If it isn\u2019t back 15 minutes after that restart, switch it off at the wall for 10 seconds, then on.',y:'Start update'},
   restart:{t:'Restart the board?',p:'It takes about a minute. Finish your game first.',y:'Restart'},
   off:{t:'Turn off the board?',p:'To start it again, unplug it and plug it back in.',y:'Turn off'},
   'update-install':{t:'Update the board?',p:'It takes about a minute. Your settings and calibration are kept. Please don\u2019t unplug it while it updates.',y:'Update now'},
@@ -467,18 +473,19 @@ app.addEventListener('click',async e=>{
     if(lostAt&&await get('/api/hello',3000).then(h=>!!h.dartcraft).catch(()=>false))location.reload()});return}
   if('install' in d){b.disabled=true;if(await send('/api/install')){S.setup={...S.setup,phase:'installing',percent:0};last='';render()}else b.disabled=false;return}
   if('new' in d){b.disabled=true;return send('/api/board',{})}
-  if(d.claim){const x=S.darts.claimable[+d.claim];if(await ask({t:`Use \u201c${x.name}\u201d on this board?`,p:'It stops working on the old computer.',y:'Use this one'})){b.disabled=true;send('/api/board',{id:x.id})}return}
+  if(d.claim){const x=S.darts.claimable[+d.claim];if(S.darts.claimable.length===1||await ask({t:`Use \u201c${x.name}\u201d on this board?`,p:'It stops working on any other unit.',y:'Use this one'})){b.disabled=true;send('/api/board',{id:x.id})}return}
   if('add' in d)return howToAdd();
   if('check' in d){if(await during('[data-check]','Starting',()=>send('/api/check')))poll(true);return}
   if('copy' in d){say(await copyText(S.check.text+'\n\nEmail: '+S.support)?'Copied. Paste it into a message to us.':'Couldn\u2019t copy. Download the report in Help instead.');return}
   if('unsign' in d){keepSign(null);signNote='';last='';render();return}
   if('seek' in d){during('[data-seek]','Checking',()=>Promise.all([joining.hot?seek():poll(true),new Promise(r=>setTimeout(r,2600))])).then(()=>{if(view==='next'&&!joining.ok)say('Not there yet. The page keeps checking.')});return}
   if('look' in d){during('[data-look]','Checking',()=>Promise.all([poll(true),new Promise(r=>setTimeout(r,900))]));return}
+  if('take' in d){await during('[data-take]','Moving',()=>send('/api/board',{id:S.darts.board}));poll(true);return}
   if('cal' in d){b.disabled=true;if(await send('/api/calibrate'))go('home');return}
   if(d.post){if(await during(`[data-post="${d.post}"]`,'Checking',()=>send(d.post))&&d.post==='/api/cameras')go('home');return}
   if(d.forget){if(await ask({t:'Forget this Wi-Fi?',p:'The board won\u2019t join it by itself any more.',y:'Forget'}))during(`[data-forget="${d.forget}"]`,'Forgetting',()=>send('/api/do',{what:'forget',uuid:d.forget}));return}
   if(d.nap){S.facts.auto_sleep=+d.nap;last='';render();return send('/api/do',{what:'auto-sleep',minutes:+d.nap})}
-  if(d.do){if(ASK[d.do]&&!await ask(ASK[d.do]))return;
+  if(d.do){const q=ASK[d.do==='system-update'&&S.facts?.spare?'system-update-spare':d.do];if(q&&!await ask(q))return;
     if(d.do==='update-install')return startUpdate();
     if(d.do==='update-check')return checkUpdate();
     if(d.do==='beta'){
