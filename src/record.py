@@ -6,7 +6,7 @@ The detailed one is switched on by the owner under More, and switches itself off
 import glob, json, os, re, signal, threading, time
 
 import check, common, darts
-from common import SPEED, STATE, clean, log, quiet_log, read, run
+from common import CAMERAS, SPEED, STATE, clean, log, quiet_log, read, run
 
 DIR = os.path.join(STATE, "log")
 SMALL, OLDER, DETAIL = (os.path.join(DIR, n) for n in ("small.txt", "small-older.txt", "detailed.txt"))
@@ -64,6 +64,11 @@ def busy_ticks():
 
 def share(before, now):
     return [round(100 * (n[0] - b[0]) / max(1, n[1] - b[1])) for b, n in zip(before, now)]
+
+
+def plugged():
+    """How many USB cameras the system sees. The chip's own video parts don't count."""
+    return len({d for d in (os.path.realpath(p + "/device") for p in glob.glob("/sys/class/video4linux/video*")) if "/usb" in d})
 
 
 def own_ticks(pid):
@@ -201,14 +206,14 @@ class Recorder:
         """The first thing to read: what stands out in both logs."""
         def numbers(what):
             return [int(x) for x in re.findall(what, text)]
-        heat, cpu, wifi, free = numbers(r", temp (\d+)"), numbers(r"  cpu (\d+)%"), numbers(r"wifi (-\d+) dBm"), numbers(r", free (\d+) MB")
+        heat, cpu, wifi, free = numbers(r", temp (\d+)"), numbers(r"\+(?!0:0[0-2]:)\S+  cpu (\d+)%"), numbers(r"wifi (-\d+) dBm"), numbers(r", free (\d+) MB")
         cams = [[int(x) for x in c.split("/")] for c in re.findall(r"cams (\d+(?:/\d+)+)", text)]
         on = [c for c in cams if max(c)]         # all at 0: the cameras are resting
         count = lambda what: len(re.findall(what, text))
         last = text.partition("===== Detailed log")[0]
         seen = lambda what: len(re.findall(what, last))
         rows = [("Hottest", f"{max(heat)} \u00b0C" + (", slowed down to cool" if " SLOWED" in text else "") if heat else "not measured"),
-                ("Busiest", f"{max(cpu)}% of the processor" if cpu else "not measured"),
+                ("Cameras plugged in now", f"{plugged()} of {CAMERAS}"), ("Busiest, not counting the start", f"{max(cpu)}% of the processor" if cpu else "not measured"),
                 ("Least free memory", f"{min(free)} MB" if free else "not measured"),
                 ("Weakest Wi-Fi", f"{min(wifi)} dBm" + (", weak" if min(wifi) < -70 else "") if wifi else "no Wi-Fi measured"),
                 ("Slowest camera in use", f"{min(min(c) for c in on)} pictures a second" if on else "cameras not in use"),
@@ -261,6 +266,8 @@ class Recorder:
         words = ["cams " + ("/".join(str(round(x)) if isinstance(x, (int, float)) else "?" for x in fps) or "off")]
         if s.get("cloud") not in (None, "connected"):
             words.append(f"autodarts {s.get('cloud')} {s.get('cloudRefusal') or ''}".strip())
+        if plugged() < CAMERAS:
+            words.append(f"only {plugged()} cameras plugged in")
         if s.get("calibrated") is False:
             words.append("not calibrated")
         return words
@@ -271,7 +278,7 @@ class Recorder:
             self.carry_on()
         except OSError:
             pass
-        last, said, wrote, before = None, -1e9, time.monotonic(), busy_ticks()
+        last, said, wrote, before = None, time.monotonic() - LINE + 60 * SPEED, time.monotonic(), busy_ticks()
         while True:
             now = time.monotonic()
             try:

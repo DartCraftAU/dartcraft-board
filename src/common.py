@@ -48,7 +48,10 @@ def clean(text):
     return re.sub(r"\b[A-Za-z0-9_\-]{12,}\.[A-Za-z0-9_\-]{12,}\.[A-Za-z0-9_\-]{12,}\b", "***", text)
 
 
-NOISE = re.compile(r"legacy unicast packet")       # other devices on the network asking in an old way: harmless, and every minute
+# What a healthy board says at every start, and other devices on the network asking in an old way, every minute
+NOISE = re.compile(r"legacy unicast packet|KASLR disabled|Static allocation of GPIO|using dummy regulator|reading read-only switch|voltages below defined"
+                   r"|dummy supplies not allowed|data=journal disables|skip the \w+ init|ac[23]00-\w+ .*error -22|alsa|sound-card\.rules|Setting file flags is only"
+                   r"|No NSS support for mDNS|Automounting of tracing|No PHY found|phy init again|bgscan simple|Forward time jump|Failed to get driver for 'eth0'")
 
 
 def quiet_log(text, keep=150):

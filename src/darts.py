@@ -484,13 +484,12 @@ class Darts:
             for turn in (1, 2, 3):          # the first try can come too early: again before anyone hears about it
                 for _ in range(20):         # without its connection Autodarts refuses, whatever the cameras see
                     self.why_not(obj(obj(api("GET", "/api/system")[1]).get("status")))
-                    if not self.blocked:
+                    if self.blocked not in ("taken", "noConnection"):      # "noCamera" and the like: the cameras were looked at above
                         break
                     nap(2)
-                if self.blocked:
+                if self.blocked in ("taken", "noConnection"):
                     trouble = ("This board is being used by another unit now." if self.blocked == "taken" else
-                               "Autodarts isn\u2019t connected right now, so it can\u2019t calibrate. Wait a few minutes, then try again." if self.blocked == "noConnection" else
-                               "Autodarts isn\u2019t ready to calibrate. Restart Autodarts in Settings, then try again.")
+                               "Autodarts isn\u2019t connected right now, so it can\u2019t calibrate. Wait a few minutes, then try again.")
                     log("calibration not asked for, Autodarts is held up by:", self.blocked)
                     break
                 code, _ = api("POST", "/api/config/calibration/auto", timeout=120)

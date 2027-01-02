@@ -11,6 +11,8 @@ API = os.environ.get("DC_AUTODARTS", "http://127.0.0.1:3180")
 PRESSED = os.path.join(STATE, "autodarts-installing")       # there from the press until Autodarts runs: a power cut carries on
 TRIED = os.path.join(STATE, "first-update")                 # the version this board already tried to update to
 STUCK = 75                      # seconds without a single new byte: the internet is gone
+ROOT = os.environ.get("DC_ROOT", "")                        # only for tests
+LINK = ROOT + "/etc/ssh/sshd_config.d/10-dartcraft-workshop.conf"       # there on a fresh card until the workshop test is finished
 NO_INTERNET = "Your internet dropped out. Check your router is on, then try again."
 TRY_LATER = "Autodarts couldn\u2019t be installed just now. Please try again in a few minutes."
 
@@ -18,6 +20,28 @@ TRY_LATER = "Autodarts couldn\u2019t be installed just now. Please try again in 
 def remove(path):
     if os.path.lexists(path):
         os.remove(path)
+
+
+def close_workshop_link():
+    """A card posted as a spare never saw the end of the workshop test, so the workshop's way in is still on it.
+    The owner sets the board up: it goes now. A board linked by hand has no such file, and keeps its link."""
+    if not os.path.exists(LINK):
+        return
+    keys = ROOT + "/root/.ssh/authorized_keys"
+    keep = [l for l in read(keys).splitlines() if l.strip() and not l.startswith('from="192.168.4.')]
+    if keep:
+        with open(keys + ".new", "w") as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write("\n".join(keep) + "\n")
+        os.replace(keys + ".new", keys)
+    else:
+        remove(keys)
+        remove(ROOT + "/etc/dartcraft/workshop.pub")
+    run("systemctl", "disable", "--now", "ssh.service", "ssh.socket")
+    os.sync()
+    remove(LINK)            # last: after a power cut in the middle, the next start does it again
+    os.sync()
+    log("the workshop's link is off")
 
 
 def download_size():
@@ -92,6 +116,7 @@ class First:
     # ---- in the background
     def loop(self):
         if self.ready():
+            self.close_link()
             return self.look_after()
         if os.path.exists(PRESSED):         # switched off halfway: carry on by itself
             self.set("installing")
@@ -179,7 +204,15 @@ class First:
             if run("systemctl", "show", "dartcraft-update.service", "-p", "ActiveState", "--value")[1].strip() != "activating":
                 return
 
+    @staticmethod
+    def close_link():
+        try:
+            close_workshop_link()
+        except Exception as e:              # never a reason to stop the setup: the next start tries again
+            log("workshop link:", repr(e))
+
     def work(self):
+        self.close_link()
         try:
             why = self.try_install()
         except Exception as e:
